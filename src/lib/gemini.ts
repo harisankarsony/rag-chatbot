@@ -22,7 +22,11 @@ export async function embedText(text: string): Promise<number[]> {
     outputDimensionality: 768,
   };
   const result = await model.embedContent(request);
-  return result?.embedding?.values;
+  const values = result?.embedding?.values;
+  if (!values || values.length === 0) {
+    throw new Error("Gemini embedContent returned an empty embedding vector");
+  }
+  return values;
 }
 
 export { genAI };

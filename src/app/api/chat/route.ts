@@ -1,11 +1,7 @@
-// Phase 2 — D7 & D8: API route + streaming with Vercel AI SDK
-// Accepts a conversation, converts UI messages to model messages,
-// and streams a Gemini response back via createUIMessageStreamResponse().
-// Model: gemini-3.5-flash-lite (free-tier default). Override via GEMINI_MODEL env var.
-//
-// RAG wiring (embed → vector search → context injection) is added in D15.
-// For now the system prompt uses a placeholder context so the bot works as
-// a general Sreedhareeyam assistant until the vector index is populated.
+// Phase 4 — D15: API route + RAG retrieval + Gemini streaming
+// Accepts a conversation, converts UI messages, retrieves top relevant chunks
+// from Upstash Vector (with source/mirror deduplication), injects them into
+// the system prompt, and streams a Gemini response back.
 
 import { google } from "@ai-sdk/google";
 import {
@@ -16,6 +12,7 @@ import {
   type UIMessage,
 } from "ai";
 import { buildSystemPrompt } from "@/lib/prompts";
+import { retrieveRelevantContext } from "@/lib/rag";
 
 // Opt out of Next.js static caching — this route streams dynamic content.
 export const dynamic = "force-dynamic";
@@ -30,11 +27,6 @@ interface IncomingMessage {
 export async function POST(request: Request) {
   try {
     const { messages } = await request.json();
-
-    // D15 will replace this with real retrieved chunks from Upstash Vector.
-    // For D9, calling buildSystemPrompt() without context enables the authentic
-    // Sreedhareeyam Guide persona and foundational Ayurvedic consultation mode.
-    const context = undefined;
 
     // Ensure messages array is well-formed with parts for convertToModelMessages
     const rawList: IncomingMessage[] = Array.isArray(messages) ? messages : [];
@@ -58,7 +50,10 @@ export async function POST(request: Request) {
       }),
     );
 
-    const modelMessages = await convertToModelMessages(normalizedMessages);
+    const [{ context }, modelMessages] = await Promise.all([
+      retrieveRelevantContext(normalizedMessages),
+      convertToModelMessages(normalizedMessages),
+    ]);
 
     const result = streamText({
       model: google(process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite"),
