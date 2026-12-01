@@ -360,7 +360,7 @@ Build the data ingestion pipeline — scrape, chunk, embed, store.
 | **D11** | Scraping script - done     | 3     | Build `scripts/ingest.ts` — use Firecrawl to crawl `https://www.sreedhareeyam.com/`. Log pages found, inspect markdown output quality                                                                   |
 | **D12** | Chunking - done            | 3     | Add `RecursiveCharacterTextSplitter` (800 chars, 200 overlap). Split scraped markdown into chunks. Log chunk count and sample chunks                                                                    |
 | **D13** | Embedding & storage - done | 3     | Use Gemini `text-embedding-001` to embed each chunk. Batch upsert into Upstash Vector with metadata (text, source URL, title). Build `scripts/clear-index.ts` utility                                   |
-| **D14** | Verify & iterate           | 2     | Query Upstash Vector manually with test queries. Check if relevant chunks are returned. Re-tune chunk size/overlap if needed                                                                            |
+| **D14** | Verify & iterate - done    | 2     | Query Upstash Vector manually with test queries. Check if relevant chunks are returned. Re-tune chunk size/overlap if needed                                                                            |
 
 **Milestone:** Sreedhareeyam website content is fully indexed in Upstash Vector.
 
