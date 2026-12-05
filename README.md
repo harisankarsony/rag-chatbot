@@ -380,7 +380,7 @@ Connect retrieval to generation — the bot now answers from real knowledge.
 | ------- | ----------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **D15** | RAG in API route - done | 4     | Update `/api/chat/route.ts`: embed user query → search Upstash (top 8 deduplicated) → inject retrieved chunks into system prompt → generate answer with context |
 | **D16** | Source citations - done | 2     | Display source URLs alongside answers. Add "Sources" section below assistant messages in the UI                                                    |
-| **D17** | Prompt engineering   | 2     | Refine the system prompt — instruct the model to only answer from provided context, handle "I don't know" gracefully, format responses well        |
+| **D17** | Prompt engineering - done | 2     | Refine the system prompt — instruct the model to only answer from provided context, handle "I don't know" gracefully, format responses well        |
 | **D18** | Testing & edge cases | 2     | Test with various question types: factual, comparison, off-topic. Handle edge cases (no results found, API errors, rate limits)                    |
 | **D19** | Deploy to Vercel     | 2     | Push to GitHub, connect to Vercel, add environment variables, deploy. Test the live URL on different devices                                       |
 
