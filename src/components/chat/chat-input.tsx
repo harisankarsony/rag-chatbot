@@ -4,11 +4,12 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ArrowRight, X } from "lucide-react";
+import { ArrowRight, Square, X } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 interface ChatInputProps {
   onSend: (message: string) => void;
+  onStop?: () => void;
   isLoading?: boolean;
   value?: string;
   onChange?: (val: string) => void;
@@ -16,6 +17,7 @@ interface ChatInputProps {
 
 export default function ChatInput({
   onSend,
+  onStop,
   isLoading = false,
   value: controlledValue,
   onChange: controlledOnChange,
@@ -37,7 +39,10 @@ export default function ChatInput({
 
   // Auto-focus input field after AI response or error completes (desktop only)
   useEffect(() => {
-    if (prevLoadingRef.current && !isLoading) {
+    const wasLoading = prevLoadingRef.current;
+    prevLoadingRef.current = isLoading;
+
+    if (wasLoading && !isLoading) {
       const isTouchMobile =
         window.matchMedia("(pointer: coarse)").matches ||
         window.innerWidth < 768;
@@ -49,7 +54,6 @@ export default function ChatInput({
         return () => clearTimeout(timer);
       }
     }
-    prevLoadingRef.current = isLoading;
   }, [isLoading]);
 
   function handleSubmit(e: FormEvent) {
@@ -114,19 +118,31 @@ export default function ChatInput({
             aria-label="Clear input"
             title="Clear input"
           >
-            <X className="size-5 lg:size-4 stroke-[2.25]" />
+            <X className="size-5 lg:size-4 stroke-[2.25]" aria-hidden="true" />
           </Button>
         </div>
-        <Button
-          type="submit"
-          size="icon"
-          disabled={!value.trim() || isLoading}
-          className="h-9 w-9 lg:h-8 lg:w-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white dark:bg-emerald-500 dark:hover:bg-emerald-600 dark:text-zinc-950 transition-all shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shadow-xs"
-          aria-label="Send message"
-          title="Send message"
-        >
-          <ArrowRight className="h-4 w-4 stroke-[2.5]" />
-        </Button>
+        {isLoading && onStop ? (
+          <Button
+            type="button"
+            size="icon"
+            onClick={onStop}
+            className="h-9 w-9 lg:h-8 lg:w-8 rounded-xl bg-destructive/90 hover:bg-destructive text-white transition-all shrink-0 cursor-pointer shadow-xs focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            aria-label="Stop generating response"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="icon"
+            disabled={!value.trim()}
+            className="h-9 w-9 lg:h-8 lg:w-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white dark:bg-emerald-500 dark:hover:bg-emerald-600 dark:text-zinc-950 transition-all shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shadow-xs focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            aria-label="Send message"
+            title="Send message"
+          >
+            <ArrowRight className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+          </Button>
+        )}
       </form>
       <p className="mt-3 text-center text-xs text-muted-foreground/60 tracking-tight">
         Developed by{" "}

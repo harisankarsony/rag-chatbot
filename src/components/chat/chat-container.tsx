@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { ChatMessage, Source } from "@/types";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
-import { AlertCircle, ArrowLeft, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ChatInput from "./chat-input";
 import MessageList from "./message-list";
@@ -49,10 +49,32 @@ function getUIMessageSources(msg: UIMessage): Source[] {
   return sources;
 }
 
+function formatClientErrorMessage(err: Error): string {
+  const raw = err.message?.trim();
+  if (!raw) return "An error occurred. Please retry.";
+
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // Fall through to plain-text handling
+    }
+  }
+
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return "Network connection lost. Please check your internet connection and retry.";
+  }
+
+  return raw;
+}
+
 export default function ChatContainer() {
   const [inputText, setInputText] = useState("");
+  const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
   const lastPromptRef = useRef("");
-  const prevErrorRef = useRef<Error | undefined>(undefined);
 
   const {
     messages: rawMessages,
@@ -63,48 +85,36 @@ export default function ChatContainer() {
     error,
     clearError,
   } = useChat({
+    onFinish: () => {
+      lastPromptRef.current = "";
+    },
     onError: (err) => {
       console.error("Chat streaming error:", err);
-      // Refill the input field with the user's message once so they can retry
-      if (lastPromptRef.current) {
-        setInputText(lastPromptRef.current);
-        lastPromptRef.current = "";
-      }
-      // Remove the failed user message from the conversation list
+
+      // Roll back only an incomplete failed turn once (preserving prior turns
+      // and any partial assistant response that already started streaming).
       setRawMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last?.role === "assistant") {
+        const tail = prev[prev.length - 1];
+        if (tail?.role === "assistant" && !getUIMessageText(tail)) {
           return prev.slice(0, -2);
-        } else if (last?.role === "user") {
+        }
+        if (tail?.role === "user") {
           return prev.slice(0, -1);
         }
         return prev;
       });
+
+      if (lastPromptRef.current) {
+        const promptToRetry = lastPromptRef.current;
+        setFailedPrompt(promptToRetry);
+        setInputText((current) => current || promptToRetry);
+        lastPromptRef.current = "";
+      }
     },
   });
 
   const isLoading = status === "submitted" || status === "streaming";
   const chatPushedRef = useRef(false);
-
-  // Sync refilled prompt once on error transition
-  useEffect(() => {
-    if (!prevErrorRef.current && error) {
-      if (lastPromptRef.current) {
-        setInputText(lastPromptRef.current);
-        lastPromptRef.current = "";
-      }
-      setRawMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last?.role === "assistant") {
-          return prev.slice(0, -2);
-        } else if (last?.role === "user") {
-          return prev.slice(0, -1);
-        }
-        return prev;
-      });
-    }
-    prevErrorRef.current = error;
-  }, [error, setRawMessages]);
 
   // Convert AI SDK UIMessages into our ChatMessage structure
   const messages: ChatMessage[] = useMemo(() => {
@@ -133,6 +143,7 @@ export default function ChatContainer() {
     stop();
     setRawMessages([]);
     clearError();
+    setFailedPrompt(null);
     setInputText("");
     lastPromptRef.current = "";
 
@@ -159,6 +170,7 @@ export default function ChatContainer() {
       stop();
       setRawMessages([]);
       clearError();
+      setFailedPrompt(null);
       setInputText("");
       lastPromptRef.current = "";
       window.getSelection()?.removeAllRanges();
@@ -179,6 +191,7 @@ export default function ChatContainer() {
     if (!trimmed || isLoading) return;
 
     lastPromptRef.current = trimmed;
+    setFailedPrompt(null);
     setInputText("");
 
     if (!chatPushedRef.current && typeof window !== "undefined") {
@@ -188,6 +201,16 @@ export default function ChatContainer() {
 
     clearError();
     await sendMessage({ text: trimmed });
+  }
+
+  async function handleRetry() {
+    if (!failedPrompt || isLoading) return;
+    await handleSend(failedPrompt);
+  }
+
+  function handleDismissError() {
+    clearError();
+    setFailedPrompt(null);
   }
 
   return (
@@ -264,25 +287,43 @@ export default function ChatContainer() {
         onSelectPrompt={handleSend}
       />
 
-      {/* Error Banner */}
-      {error && (
-        <div className="mx-4 sm:mx-6 lg:mx-8 mb-2 p-3 rounded-2xl bg-destructive/10 border border-destructive/25 text-destructive text-sm flex items-center justify-between gap-3 shadow-xs animate-message-appear">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
-            <p className="truncate font-medium">
-              An error has occured. Please retry.
-            </p>
+      {/* Persistent assertive live region for API / rate-limit / network errors */}
+      <div role="alert">
+        {error && (
+          <div className="mx-4 sm:mx-6 lg:mx-8 mb-2 p-3 rounded-2xl bg-destructive/10 border border-destructive/25 text-destructive text-sm flex items-center justify-between gap-3 shadow-xs animate-message-appear">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <AlertCircle
+                className="h-4 w-4 shrink-0 mt-0.5 sm:mt-0 text-destructive"
+                aria-hidden="true"
+              />
+              <p className="font-medium leading-snug break-words">
+                {formatClientErrorMessage(error)}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {failedPrompt && (
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  disabled={isLoading}
+                  className="inline-flex items-center gap-1.5 min-h-7 px-2.5 py-1 rounded-lg bg-destructive/15 hover:bg-destructive/25 text-destructive text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDismissError}
+                className="inline-flex items-center justify-center min-h-7 min-w-7 p-1 rounded-lg hover:bg-destructive/15 transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                aria-label="Dismiss error"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => clearError()}
-            className="p-1 rounded-lg hover:bg-destructive/10 transition-colors shrink-0 cursor-pointer"
-            aria-label="Dismiss error"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Floating Input Dock */}
       <div className="shrink-0">
@@ -290,6 +331,7 @@ export default function ChatContainer() {
           value={inputText}
           onChange={setInputText}
           onSend={handleSend}
+          onStop={stop}
           isLoading={isLoading}
         />
       </div>
