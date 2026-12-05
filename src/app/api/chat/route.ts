@@ -6,6 +6,7 @@
 import { google } from "@ai-sdk/google";
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
   streamText,
   toUIMessageStream,
@@ -50,7 +51,7 @@ export async function POST(request: Request) {
       }),
     );
 
-    const [{ context }, modelMessages] = await Promise.all([
+    const [{ context, sources }, modelMessages] = await Promise.all([
       retrieveRelevantContext(normalizedMessages),
       convertToModelMessages(normalizedMessages),
     ]);
@@ -61,17 +62,40 @@ export async function POST(request: Request) {
       messages: modelMessages,
     });
 
-    return createUIMessageStreamResponse({
-      stream: toUIMessageStream({
-        stream: result.stream,
-        onError: (err) => {
-          console.error("Stream generation error:", err);
-          return err instanceof Error
-            ? err.message
-            : "An error occurred during generation.";
-        },
-      }),
+    const handleStreamError = (err: unknown) => {
+      console.error("Stream generation error:", err);
+      return err instanceof Error
+        ? err.message
+        : "An error occurred during generation.";
+    };
+
+    const stream = createUIMessageStream({
+      execute: ({ writer }) => {
+        // Emit explicit start first (before source-url parts) and suppress
+        // toUIMessageStream's duplicate start so client state never resets parts.
+        writer.write({ type: "start" });
+
+        for (const [index, source] of sources.entries()) {
+          writer.write({
+            type: "source-url",
+            sourceId: `source-${index + 1}`,
+            url: source.url,
+            ...(source.title ? { title: source.title } : {}),
+          });
+        }
+
+        writer.merge(
+          toUIMessageStream({
+            stream: result.stream,
+            sendStart: false,
+            onError: handleStreamError,
+          })
+        );
+      },
+      onError: handleStreamError,
     });
+
+    return createUIMessageStreamResponse({ stream });
   } catch (error: unknown) {
     const errorMessage =
       error instanceof Error

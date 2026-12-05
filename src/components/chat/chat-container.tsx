@@ -3,7 +3,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { ChatMessage } from "@/types";
+import { ChatMessage, Source } from "@/types";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
 import { AlertCircle, ArrowLeft, X } from "lucide-react";
@@ -18,6 +18,35 @@ function getUIMessageText(msg: UIMessage): string {
     .filter((p): p is { type: "text"; text: string } => p.type === "text")
     .map((p) => p.text)
     .join("");
+}
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function getUIMessageSources(msg: UIMessage): Source[] {
+  if (!msg.parts || msg.parts.length === 0) return [];
+
+  const seen = new Set<string>();
+  const sources: Source[] = [];
+
+  for (const part of msg.parts) {
+    if (part.type !== "source-url") continue;
+    const url = part.url?.trim();
+    if (!url || !isSafeHttpUrl(url) || seen.has(url)) continue;
+    seen.add(url);
+    sources.push({
+      url,
+      title: part.title?.trim() ?? "",
+    });
+  }
+
+  return sources;
 }
 
 export default function ChatContainer() {
@@ -86,11 +115,16 @@ export default function ChatContainer() {
         if (m.role === "assistant" && !getUIMessageText(m)) return false;
         return true;
       })
-      .map((m) => ({
-        id: m.id,
-        role: m.role as "user" | "assistant",
-        content: getUIMessageText(m),
-      }));
+      .map((m) => {
+        const sources =
+          m.role === "assistant" ? getUIMessageSources(m) : undefined;
+        return {
+          id: m.id,
+          role: m.role as "user" | "assistant",
+          content: getUIMessageText(m),
+          ...(sources && sources.length > 0 ? { sources } : {}),
+        };
+      });
   }, [rawMessages]);
 
   const hasConversation = messages.length > 0;

@@ -402,3 +402,46 @@ html.dark .water-drop-ripple {
   background: radial-gradient(circle, rgba(56, 189, 248, 0.4) 0%, rgba(56, 189, 248, 0.1) 60%, transparent 80%);
 }
 
+/* Native <details> disclosure styling for Assistant Source Citations (D16) */
+.sources-summary {
+  list-style: none;
+}
+
+.sources-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sources-details[open] .sources-chevron {
+  transform: rotate(90deg);
+}
+
+.sources-details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.sources-details:not([open])::details-content {
+  block-size: 0;
+  opacity: 0;
+}
+
+.sources-details[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sources-details::details-content {
+    transition:
+      block-size 0.22s ease-in-out,
+      opacity 0.22s ease-in-out,
+      content-visibility 0.22s ease-in-out allow-discrete,
+      display 0.22s ease-in-out allow-discrete;
+  }
+
+  .sources-details .sources-chevron {
+    transition: transform 0.2s ease;
+  }
+}
+
