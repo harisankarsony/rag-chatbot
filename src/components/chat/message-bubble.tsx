@@ -141,14 +141,17 @@ export default function MessageBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-[#111b21]/60 dark:text-[#e9edef]/60 hover:text-[#111b21] dark:hover:text-[#e9edef] active:scale-95"
+                className="inline-flex items-center justify-center min-h-6 min-w-6 px-2 py-1 rounded-md border border-transparent text-[#111b21]/75 hover:bg-emerald-900/15 hover:text-[#111b21] hover:border-emerald-900/30 dark:text-[#e9edef]/80 dark:hover:bg-emerald-300/20 dark:hover:text-white dark:hover:border-emerald-200/45 transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                 aria-label={copied ? "Copied to clipboard" : "Copy message"}
                 title={copied ? "Copied!" : "Copy message"}
               >
                 {copied ? (
-                  <Check className="h-3 w-3 text-emerald-800 dark:text-emerald-200 stroke-[2.5]" />
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-800 dark:text-emerald-200 stroke-[2.5]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <Copy className="h-3 w-3 stroke-[2]" />
+                  <Copy className="h-3.5 w-3.5 stroke-[2]" aria-hidden="true" />
                 )}
               </button>
             </div>
@@ -394,18 +397,17 @@ export default function MessageBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-muted dark:hover:bg-zinc-800 text-muted-foreground hover:text-foreground transition-colors cursor-pointer text-[0.7rem] font-medium active:scale-95"
+                className="inline-flex items-center justify-center min-h-6 min-w-6 gap-1 px-2 py-1 rounded-md border border-transparent text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:hover:border-emerald-400/50 transition-all cursor-pointer text-[0.7rem] font-medium active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                 aria-label={copied ? "Copied to clipboard" : "Copy response"}
                 title={copied ? "Copied!" : "Copy response"}
               >
                 {copied ? (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400 stroke-[2.5]" />
-                  </>
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 stroke-[2.5]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <>
-                    <Copy className="h-3 w-3 stroke-2" />
-                  </>
+                  <Copy className="h-3.5 w-3.5 stroke-2" aria-hidden="true" />
                 )}
               </button>
             </div>

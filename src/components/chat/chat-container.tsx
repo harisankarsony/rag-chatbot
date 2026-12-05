@@ -7,9 +7,10 @@ import { ChatMessage, Source } from "@/types";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
 import { AlertCircle, ArrowLeft, RotateCcw, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ChatInput from "./chat-input";
 import MessageList from "./message-list";
+import ResetChatDialog from "./reset-chat-dialog";
 import ThemeToggle from "./theme-toggle";
 
 function getUIMessageText(msg: UIMessage): string {
@@ -114,7 +115,10 @@ export default function ChatContainer() {
   });
 
   const isLoading = status === "submitted" || status === "streaming";
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const chatPushedRef = useRef(false);
+  const hasConversationRef = useRef(false);
+  const skipNextPopConfirmRef = useRef(false);
 
   // Convert AI SDK UIMessages into our ChatMessage structure
   const messages: ChatMessage[] = useMemo(() => {
@@ -139,7 +143,11 @@ export default function ChatContainer() {
 
   const hasConversation = messages.length > 0;
 
-  function handleReset() {
+  useEffect(() => {
+    hasConversationRef.current = hasConversation;
+  }, [hasConversation]);
+
+  const resetConversationState = useCallback(() => {
     stop();
     setRawMessages([]);
     clearError();
@@ -152,10 +160,21 @@ export default function ChatContainer() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      if (chatPushedRef.current) {
-        chatPushedRef.current = false;
-        window.history.back();
-      }
+    }
+  }, [stop, setRawMessages, clearError]);
+
+  function handleBackClick() {
+    if (!hasConversation) return;
+    setConfirmResetOpen(true);
+  }
+
+  function handleConfirmReset() {
+    setConfirmResetOpen(false);
+    resetConversationState();
+    if (typeof window !== "undefined" && chatPushedRef.current) {
+      chatPushedRef.current = false;
+      skipNextPopConfirmRef.current = true;
+      window.history.back();
     }
   }
 
@@ -166,17 +185,18 @@ export default function ChatContainer() {
     }
 
     function handlePopState() {
-      chatPushedRef.current = false;
-      stop();
-      setRawMessages([]);
-      clearError();
-      setFailedPrompt(null);
-      setInputText("");
-      lastPromptRef.current = "";
-      window.getSelection()?.removeAllRanges();
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
+      if (skipNextPopConfirmRef.current) {
+        skipNextPopConfirmRef.current = false;
+        return;
       }
+
+      chatPushedRef.current = false;
+      if (hasConversationRef.current) {
+        setConfirmResetOpen(true);
+        return;
+      }
+
+      resetConversationState();
     }
 
     window.addEventListener("popstate", handlePopState);
@@ -184,7 +204,22 @@ export default function ChatContainer() {
       window.removeEventListener("popstate", handlePopState);
       stop();
     };
-  }, [stop, setRawMessages, clearError]);
+  }, [stop, resetConversationState]);
+
+  // Warn via browser's built-in beforeunload confirmation on refresh or tab close
+  // only while a conversation is active (preserving bfcache when empty).
+  useEffect(() => {
+    if (!hasConversation) return;
+
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+    }
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [hasConversation]);
 
   async function handleSend(text: string) {
     const trimmed = text.trim();
@@ -220,10 +255,10 @@ export default function ChatContainer() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={hasConversation ? handleReset : undefined}
+            onClick={hasConversation ? handleBackClick : undefined}
             tabIndex={hasConversation ? 0 : -1}
             className={cn(
-              "relative flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-xs outline-none shrink-0 overflow-hidden",
+              "relative flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-xs outline-none shrink-0 overflow-hidden select-none",
               hasConversation
                 ? "hover:bg-emerald-500/20 transition-colors cursor-pointer"
                 : "cursor-default pointer-events-none",
@@ -232,7 +267,7 @@ export default function ChatContainer() {
             aria-label={hasConversation ? "Back to home" : "Sreedhareeyam Guide"}
           >
             <span
-              className={`text-lg transition-all duration-300 ease-in-out ${
+              className={`text-lg select-none transition-all duration-300 ease-in-out ${
                 hasConversation
                   ? "scale-0 -rotate-90 opacity-0"
                   : "scale-100 rotate-0 opacity-100"
@@ -335,6 +370,12 @@ export default function ChatContainer() {
           isLoading={isLoading}
         />
       </div>
+
+      <ResetChatDialog
+        open={confirmResetOpen}
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={handleConfirmReset}
+      />
     </div>
   );
 }

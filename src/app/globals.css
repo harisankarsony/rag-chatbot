@@ -445,3 +445,16 @@ html.dark .water-drop-ripple {
   }
 }
 
+/* Native <dialog> confirmation modal & backdrop scroll containment */
+.confirm-reset-dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+}
+
+.confirm-reset-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: oklch(0.12 0.015 165 / 0.5);
+  backdrop-filter: blur(4px);
+}
+
