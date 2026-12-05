@@ -157,6 +157,11 @@ UPSTASH_VECTOR_REST_TOKEN=your_upstash_vector_token
 
 # Firecrawl (only needed for ingestion script)
 FIRECRAWL_API_KEY=your_firecrawl_api_key
+
+# Optional Configuration
+# GEMINI_MODEL=gemini-3.5-flash-lite
+# CHAT_RATE_LIMIT_MAX=20
+# CHAT_RATE_LIMIT_WINDOW_MS=60000
 ```
 
 ### 2. API Route (`/api/chat/route.ts`)

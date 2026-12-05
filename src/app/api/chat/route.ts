@@ -152,7 +152,7 @@ export async function POST(request: Request) {
     ]);
 
     const result = streamText({
-      model: google(process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite"),
+      model: google(process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite"),
       system: buildSystemPrompt(context),
       messages: modelMessages,
       abortSignal: request.signal,
