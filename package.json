@@ -7,8 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "ingest": "tsx scripts/ingest.ts",
-    "clear-index": "tsx scripts/clear-index.ts"
+    "ingest": "tsx --env-file=.env.local scripts/ingest.ts",
+    "clear-index": "tsx --env-file=.env.local scripts/clear-index.ts",
+    "test-query": "tsx --env-file=.env.local scripts/test-query.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.87",

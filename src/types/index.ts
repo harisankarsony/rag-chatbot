@@ -11,7 +11,7 @@ export interface ChatMessage {
 export interface Source {
   url: string;
   title: string;
-  text: string;
+  text?: string;
 }
 
 export interface VectorRecord {

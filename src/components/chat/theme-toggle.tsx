@@ -15,7 +15,7 @@ export default function ThemeToggle() {
       size="icon"
       type="button"
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-      className="h-9 w-9 lg:h-8 lg:w-8 rounded-full cursor-pointer select-none"
+      className="h-9 w-9 lg:h-8 lg:w-8 rounded-full border border-border/80 bg-card/70 text-foreground/85 hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:border-zinc-700/80 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:hover:border-emerald-400/50 transition-all shadow-xs cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
       title="Toggle theme"
       aria-label="Toggle theme"
     >

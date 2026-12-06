@@ -3,13 +3,14 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { ChatMessage } from "@/types";
+import { ChatMessage, Source } from "@/types";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
-import { AlertCircle, AlertTriangle, ArrowLeft, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, ArrowLeft, RotateCcw, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ChatInput from "./chat-input";
 import MessageList from "./message-list";
+import ResetChatDialog from "./reset-chat-dialog";
 import ThemeToggle from "./theme-toggle";
 
 function getUIMessageText(msg: UIMessage): string {
@@ -20,11 +21,61 @@ function getUIMessageText(msg: UIMessage): string {
     .join("");
 }
 
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function getUIMessageSources(msg: UIMessage): Source[] {
+  if (!msg.parts || msg.parts.length === 0) return [];
+
+  const seen = new Set<string>();
+  const sources: Source[] = [];
+
+  for (const part of msg.parts) {
+    if (part.type !== "source-url") continue;
+    const url = part.url?.trim();
+    if (!url || !isSafeHttpUrl(url) || seen.has(url)) continue;
+    seen.add(url);
+    sources.push({
+      url,
+      title: part.title?.trim() ?? "",
+    });
+  }
+
+  return sources;
+}
+
+function formatClientErrorMessage(err: Error): string {
+  const raw = err.message?.trim();
+  if (!raw) return "An error occurred. Please retry.";
+
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // Fall through to plain-text handling
+    }
+  }
+
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return "Network connection lost. Please check your internet connection and retry.";
+  }
+
+  return raw;
+}
+
 export default function ChatContainer() {
   const [inputText, setInputText] = useState("");
-  const [showDevWarning, setShowDevWarning] = useState(true);
+  const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
   const lastPromptRef = useRef("");
-  const prevErrorRef = useRef<Error | undefined>(undefined);
 
   const {
     messages: rawMessages,
@@ -35,48 +86,39 @@ export default function ChatContainer() {
     error,
     clearError,
   } = useChat({
+    onFinish: () => {
+      lastPromptRef.current = "";
+    },
     onError: (err) => {
       console.error("Chat streaming error:", err);
-      // Refill the input field with the user's message once so they can retry
-      if (lastPromptRef.current) {
-        setInputText(lastPromptRef.current);
-        lastPromptRef.current = "";
-      }
-      // Remove the failed user message from the conversation list
+
+      // Roll back only an incomplete failed turn once (preserving prior turns
+      // and any partial assistant response that already started streaming).
       setRawMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last?.role === "assistant") {
+        const tail = prev[prev.length - 1];
+        if (tail?.role === "assistant" && !getUIMessageText(tail)) {
           return prev.slice(0, -2);
-        } else if (last?.role === "user") {
+        }
+        if (tail?.role === "user") {
           return prev.slice(0, -1);
         }
         return prev;
       });
+
+      if (lastPromptRef.current) {
+        const promptToRetry = lastPromptRef.current;
+        setFailedPrompt(promptToRetry);
+        setInputText((current) => current || promptToRetry);
+        lastPromptRef.current = "";
+      }
     },
   });
 
   const isLoading = status === "submitted" || status === "streaming";
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const chatPushedRef = useRef(false);
-
-  // Sync refilled prompt once on error transition
-  useEffect(() => {
-    if (!prevErrorRef.current && error) {
-      if (lastPromptRef.current) {
-        setInputText(lastPromptRef.current);
-        lastPromptRef.current = "";
-      }
-      setRawMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last?.role === "assistant") {
-          return prev.slice(0, -2);
-        } else if (last?.role === "user") {
-          return prev.slice(0, -1);
-        }
-        return prev;
-      });
-    }
-    prevErrorRef.current = error;
-  }, [error, setRawMessages]);
+  const hasConversationRef = useRef(false);
+  const skipNextPopConfirmRef = useRef(false);
 
   // Convert AI SDK UIMessages into our ChatMessage structure
   const messages: ChatMessage[] = useMemo(() => {
@@ -87,19 +129,29 @@ export default function ChatContainer() {
         if (m.role === "assistant" && !getUIMessageText(m)) return false;
         return true;
       })
-      .map((m) => ({
-        id: m.id,
-        role: m.role as "user" | "assistant",
-        content: getUIMessageText(m),
-      }));
+      .map((m) => {
+        const sources =
+          m.role === "assistant" ? getUIMessageSources(m) : undefined;
+        return {
+          id: m.id,
+          role: m.role as "user" | "assistant",
+          content: getUIMessageText(m),
+          ...(sources && sources.length > 0 ? { sources } : {}),
+        };
+      });
   }, [rawMessages]);
 
   const hasConversation = messages.length > 0;
 
-  function handleReset() {
+  useEffect(() => {
+    hasConversationRef.current = hasConversation;
+  }, [hasConversation]);
+
+  const resetConversationState = useCallback(() => {
     stop();
     setRawMessages([]);
     clearError();
+    setFailedPrompt(null);
     setInputText("");
     lastPromptRef.current = "";
 
@@ -108,10 +160,21 @@ export default function ChatContainer() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      if (chatPushedRef.current) {
-        chatPushedRef.current = false;
-        window.history.back();
-      }
+    }
+  }, [stop, setRawMessages, clearError]);
+
+  function handleBackClick() {
+    if (!hasConversation) return;
+    setConfirmResetOpen(true);
+  }
+
+  function handleConfirmReset() {
+    setConfirmResetOpen(false);
+    resetConversationState();
+    if (typeof window !== "undefined" && chatPushedRef.current) {
+      chatPushedRef.current = false;
+      skipNextPopConfirmRef.current = true;
+      window.history.back();
     }
   }
 
@@ -122,16 +185,18 @@ export default function ChatContainer() {
     }
 
     function handlePopState() {
-      chatPushedRef.current = false;
-      stop();
-      setRawMessages([]);
-      clearError();
-      setInputText("");
-      lastPromptRef.current = "";
-      window.getSelection()?.removeAllRanges();
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
+      if (skipNextPopConfirmRef.current) {
+        skipNextPopConfirmRef.current = false;
+        return;
       }
+
+      chatPushedRef.current = false;
+      if (hasConversationRef.current) {
+        setConfirmResetOpen(true);
+        return;
+      }
+
+      resetConversationState();
     }
 
     window.addEventListener("popstate", handlePopState);
@@ -139,13 +204,29 @@ export default function ChatContainer() {
       window.removeEventListener("popstate", handlePopState);
       stop();
     };
-  }, [stop, setRawMessages, clearError]);
+  }, [stop, resetConversationState]);
+
+  // Warn via browser's built-in beforeunload confirmation on refresh or tab close
+  // only while a conversation is active (preserving bfcache when empty).
+  useEffect(() => {
+    if (!hasConversation) return;
+
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+    }
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [hasConversation]);
 
   async function handleSend(text: string) {
     const trimmed = text.trim();
     if (!trimmed || isLoading) return;
 
     lastPromptRef.current = trimmed;
+    setFailedPrompt(null);
     setInputText("");
 
     if (!chatPushedRef.current && typeof window !== "undefined") {
@@ -157,6 +238,16 @@ export default function ChatContainer() {
     await sendMessage({ text: trimmed });
   }
 
+  async function handleRetry() {
+    if (!failedPrompt || isLoading) return;
+    await handleSend(failedPrompt);
+  }
+
+  function handleDismissError() {
+    clearError();
+    setFailedPrompt(null);
+  }
+
   return (
     <div className="flex flex-col h-dvh w-full">
       {/* Frosted Modern Header */}
@@ -164,10 +255,10 @@ export default function ChatContainer() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={hasConversation ? handleReset : undefined}
+            onClick={hasConversation ? handleBackClick : undefined}
             tabIndex={hasConversation ? 0 : -1}
             className={cn(
-              "relative flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-xs outline-none shrink-0 overflow-hidden",
+              "relative flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-xs outline-none shrink-0 overflow-hidden select-none",
               hasConversation
                 ? "hover:bg-emerald-500/20 transition-colors cursor-pointer"
                 : "cursor-default pointer-events-none",
@@ -176,7 +267,7 @@ export default function ChatContainer() {
             aria-label={hasConversation ? "Back to home" : "Sreedhareeyam Guide"}
           >
             <span
-              className={`text-lg transition-all duration-300 ease-in-out ${
+              className={`text-lg select-none transition-all duration-300 ease-in-out ${
                 hasConversation
                   ? "scale-0 -rotate-90 opacity-0"
                   : "scale-100 rotate-0 opacity-100"
@@ -231,47 +322,43 @@ export default function ChatContainer() {
         onSelectPrompt={handleSend}
       />
 
-      {/* Error Banner */}
-      {error && (
-        <div className="mx-4 sm:mx-6 lg:mx-8 mb-2 p-3 rounded-2xl bg-destructive/10 border border-destructive/25 text-destructive text-sm flex items-center justify-between gap-3 shadow-xs animate-message-appear">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
-            <p className="truncate font-medium">
-              An error has occured. Please retry.
-            </p>
+      {/* Persistent assertive live region for API / rate-limit / network errors */}
+      <div role="alert">
+        {error && (
+          <div className="mx-4 sm:mx-6 lg:mx-8 mb-2 p-3 rounded-2xl bg-destructive/10 border border-destructive/25 text-destructive text-sm flex items-center justify-between gap-3 shadow-xs animate-message-appear">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <AlertCircle
+                className="h-4 w-4 shrink-0 mt-0.5 sm:mt-0 text-destructive"
+                aria-hidden="true"
+              />
+              <p className="font-medium leading-snug break-words">
+                {formatClientErrorMessage(error)}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {failedPrompt && (
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  disabled={isLoading}
+                  className="inline-flex items-center gap-1.5 min-h-7 px-2.5 py-1 rounded-lg bg-destructive/15 hover:bg-destructive/25 text-destructive text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDismissError}
+                className="inline-flex items-center justify-center min-h-7 min-w-7 p-1 rounded-lg hover:bg-destructive/15 transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                aria-label="Dismiss error"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => clearError()}
-            className="p-1 rounded-lg hover:bg-destructive/10 transition-colors shrink-0 cursor-pointer"
-            aria-label="Dismiss error"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Development Phase / Wrapper Warning Banner. Remove or update once RAG implementation is complete */}
-      {showDevWarning && (
-        <div className="mx-4 sm:mx-6 lg:mx-8 mb-2 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 dark:bg-amber-500/15 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 text-sm flex items-center justify-between gap-3 shadow-xs animate-message-appear">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <p className="font-medium text-xs sm:text-sm leading-snug">
-              Please note that this app is in development: Direct Gemini
-              streaming is active, but website scraping and RAG retrieval from
-              sreedhareeyam.com are still pending.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowDevWarning(false)}
-            className="p-1 rounded-lg hover:bg-amber-500/15 dark:hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 transition-colors shrink-0 cursor-pointer"
-            aria-label="Dismiss development notice"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Floating Input Dock */}
       <div className="shrink-0">
@@ -279,9 +366,16 @@ export default function ChatContainer() {
           value={inputText}
           onChange={setInputText}
           onSend={handleSend}
+          onStop={stop}
           isLoading={isLoading}
         />
       </div>
+
+      <ResetChatDialog
+        open={confirmResetOpen}
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={handleConfirmReset}
+      />
     </div>
   );
 }

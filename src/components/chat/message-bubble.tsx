@@ -2,8 +2,16 @@
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
-import { ChatMessage } from "@/types";
-import { Bot, Check, Copy, User } from "lucide-react";
+import { ChatMessage, Source } from "@/types";
+import {
+  BookOpen,
+  Bot,
+  Check,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  User,
+} from "lucide-react";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -26,6 +34,45 @@ function formatTime(date?: Date): string {
   } catch {
     return "";
   }
+}
+
+function formatSourceDisplay(source: Source): {
+  label: string;
+  displayUrl: string;
+} {
+  let hostname = source.url;
+  let pathname = "";
+
+  try {
+    const parsed = new URL(source.url);
+    hostname = parsed.hostname.replace(/^www\./i, "");
+    pathname = parsed.pathname.replace(/\/+$/, "");
+  } catch {
+    // Keep raw URL string as fallback
+  }
+
+  const displayUrl = `${hostname}${pathname}`;
+
+  const rawTitle = (source.title ?? "").replace(/\s+/g, " ").trim();
+  let cleanTitle = rawTitle
+    .replace(/\s*[|\-–—]\s*sreedhareeyam.*$/i, "")
+    .trim();
+
+  if (!cleanTitle || cleanTitle === source.url) {
+    const lastSegment = pathname.split("/").filter(Boolean).pop();
+    if (lastSegment) {
+      cleanTitle = lastSegment
+        .replace(/[-_]+/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+    } else {
+      cleanTitle = hostname;
+    }
+  }
+
+  return {
+    label: cleanTitle,
+    displayUrl,
+  };
 }
 
 export default function MessageBubble({
@@ -94,14 +141,17 @@ export default function MessageBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-[#111b21]/60 dark:text-[#e9edef]/60 hover:text-[#111b21] dark:hover:text-[#e9edef] active:scale-95"
+                className="inline-flex items-center justify-center min-h-6 min-w-6 px-2 py-1 rounded-md border border-transparent text-[#111b21]/75 hover:bg-emerald-900/15 hover:text-[#111b21] hover:border-emerald-900/30 dark:text-[#e9edef]/80 dark:hover:bg-emerald-300/20 dark:hover:text-white dark:hover:border-emerald-200/45 transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                 aria-label={copied ? "Copied to clipboard" : "Copy message"}
                 title={copied ? "Copied!" : "Copy message"}
               >
                 {copied ? (
-                  <Check className="h-3 w-3 text-emerald-800 dark:text-emerald-200 stroke-[2.5]" />
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-800 dark:text-emerald-200 stroke-[2.5]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <Copy className="h-3 w-3 stroke-[2]" />
+                  <Copy className="h-3.5 w-3.5 stroke-[2]" aria-hidden="true" />
                 )}
               </button>
             </div>
@@ -264,6 +314,74 @@ export default function MessageBubble({
               </span>
             )}
 
+            {/* Assistant Grounded Source Citations (D16) */}
+            {!isStreaming && message.sources && message.sources.length > 0 && (
+              <details
+                open
+                className="sources-details mt-3 pt-2.5 border-t border-border/60 dark:border-zinc-700/70"
+              >
+                <summary className="sources-summary inline-flex items-center gap-1.5 min-h-6 px-1.5 -ml-1.5 rounded-md cursor-pointer select-none text-xs font-medium text-emerald-800/90 dark:text-emerald-300/90 hover:text-emerald-950 dark:hover:text-emerald-200 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/40 transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2">
+                  <ChevronRight
+                    className="sources-chevron h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  <BookOpen
+                    className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  <span>Sources</span>
+                  <span className="text-[0.68rem] font-semibold px-1.5 py-0.5 leading-none rounded-full bg-emerald-100/90 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 tabular-nums">
+                    {message.sources.length}
+                  </span>
+                </summary>
+
+                <ul
+                  role="list"
+                  className="mt-2 flex flex-wrap gap-1.5 list-none p-0 m-0"
+                >
+                  {message.sources.map((source) => {
+                    const { label, displayUrl } = formatSourceDisplay(source);
+                    const showUrlSubtitle =
+                      label.toLowerCase() !== displayUrl.toLowerCase();
+
+                    return (
+                      <li key={source.url} className="max-w-full min-w-0">
+                        <a
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group/source inline-flex items-center gap-1.5 min-h-7 max-w-full px-2.5 py-1 rounded-lg border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/35 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 hover:border-emerald-300 dark:hover:border-emerald-700 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                        >
+                          <span className="truncate font-medium text-emerald-900 dark:text-emerald-200 max-w-52 sm:max-w-60">
+                            {label}
+                          </span>
+                          {showUrlSubtitle && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-emerald-500/70 dark:text-emerald-500/70 shrink-0"
+                              >
+                                ·
+                              </span>
+                              <span className="sr-only"> — </span>
+                              <span className="truncate text-[0.68rem] text-emerald-700/80 dark:text-emerald-400/80 max-w-44">
+                                {displayUrl}
+                              </span>
+                            </>
+                          )}
+                          <ExternalLink
+                            className="h-3 w-3 shrink-0 text-emerald-600/80 dark:text-emerald-400/80 group-hover/source:translate-x-0.5 group-hover/source:-translate-y-0.5 transition-transform"
+                            aria-hidden="true"
+                          />
+                          <span className="sr-only"> (opens in new tab)</span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            )}
+
             {/* Assistant Bubble Footer: Timestamp & Copy Button */}
             <div className="flex items-center justify-between gap-3 mt-2.5 pt-2 border-t border-border/80 dark:border-zinc-700 text-xs text-muted-foreground select-none">
               {timeString ? (
@@ -279,18 +397,17 @@ export default function MessageBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-muted dark:hover:bg-zinc-800 text-muted-foreground hover:text-foreground transition-colors cursor-pointer text-[0.7rem] font-medium active:scale-95"
+                className="inline-flex items-center justify-center min-h-6 min-w-6 gap-1 px-2 py-1 rounded-md border border-transparent text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:hover:border-emerald-400/50 transition-all cursor-pointer text-[0.7rem] font-medium active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                 aria-label={copied ? "Copied to clipboard" : "Copy response"}
                 title={copied ? "Copied!" : "Copy response"}
               >
                 {copied ? (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400 stroke-[2.5]" />
-                  </>
+                  <Check
+                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 stroke-[2.5]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <>
-                    <Copy className="h-3 w-3 stroke-2" />
-                  </>
+                  <Copy className="h-3.5 w-3.5 stroke-2" aria-hidden="true" />
                 )}
               </button>
             </div>
