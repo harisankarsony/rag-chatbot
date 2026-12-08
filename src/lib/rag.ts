@@ -6,9 +6,19 @@
  * mirror-aware per-page deduplication before formatting context for Gemini.
  */
 
-import { isAuthConfigError, isRateLimitError } from "@/lib/chat-errors";
-import { embedText } from "@/lib/gemini";
+import {
+  extractRetryAfterSeconds,
+  isAuthConfigError,
+  isDailyQuotaError,
+  isRateLimitError,
+} from "@/lib/chat-errors";
+import { embedText, translateQueryToEnglish } from "@/lib/gemini";
+import { getLanguageOption } from "@/lib/languages";
 import { formatContext } from "@/lib/prompts";
+import {
+  consumeFeatureQuota,
+  markFeatureRateLimited,
+} from "@/lib/rate-limit";
 import { getVectorIndex } from "@/lib/upstash";
 import type { Source } from "@/types";
 import type { UIMessage } from "ai";
@@ -261,25 +271,63 @@ function mapRawMatches(
   return filtered;
 }
 
+function shouldTranslateForSearch(query: string, languageId?: string): boolean {
+  if (/[^\x00-\x7F]/.test(query)) return true;
+  const lang = getLanguageOption(languageId);
+  return lang.id !== "auto" && lang.id !== "en";
+}
+
 /**
  * Runs query embedding + Upstash Vector search and returns deduplicated chunks,
  * a formatted context block for the system prompt, and deduplicated sources.
  */
 export async function retrieveRelevantContext(
   messages: UIMessage[],
+  languageId?: string,
 ): Promise<RetrievalResult> {
   const empty: RetrievalResult = { chunks: [], context: undefined, sources: [] };
-  const searchQuery = buildSearchQuery(messages);
-  if (!searchQuery) {
+  const rawSearchQuery = buildSearchQuery(messages);
+  if (!rawSearchQuery) {
     return empty;
+  }
+
+  let effectiveQuery = rawSearchQuery;
+  if (shouldTranslateForSearch(rawSearchQuery, languageId)) {
+    if (consumeFeatureQuota("chat").allowed) {
+      try {
+        const translated = await translateQueryToEnglish(rawSearchQuery);
+        if (translated) {
+          effectiveQuery = translated;
+        }
+        if (PURE_GREETING_PATTERN.test(effectiveQuery)) {
+          return empty;
+        }
+      } catch (error: unknown) {
+        if (isRateLimitError(error)) {
+          markFeatureRateLimited("chat", {
+            isDaily: isDailyQuotaError(error),
+            retryAfterSeconds: extractRetryAfterSeconds(error),
+          });
+          throw error;
+        }
+        if (isAuthConfigError(error)) {
+          throw error;
+        }
+        console.warn("Query translation failed, embedding original query:", error);
+      }
+    } else {
+      console.warn(
+        "Skipping query translation to preserve chat RPM/RPD budget; embedding raw query.",
+      );
+    }
   }
 
   let queryVectors: number[][];
   try {
-    const comparisonSides = extractComparisonSubQueries(searchQuery);
+    const comparisonSides = extractComparisonSubQueries(effectiveQuery);
     const queriesToEmbed = comparisonSides
-      ? [searchQuery, comparisonSides[0], comparisonSides[1]]
-      : [searchQuery];
+      ? [effectiveQuery, comparisonSides[0], comparisonSides[1]]
+      : [effectiveQuery];
 
     queryVectors = await Promise.all(queriesToEmbed.map((q) => embedText(q)));
   } catch (error: unknown) {
@@ -292,7 +340,7 @@ export async function retrieveRelevantContext(
 
   try {
     const vectorIndex = getVectorIndex();
-    const wantsProducts = PRODUCT_INTENT_PATTERN.test(searchQuery);
+    const wantsProducts = PRODUCT_INTENT_PATTERN.test(effectiveQuery);
 
     const queryPromises = queryVectors.map((vector, idx) =>
       withTimeout(
@@ -331,7 +379,7 @@ export async function retrieveRelevantContext(
 
     const allowShopBoost =
       wantsProducts &&
-      (hasRelevantHits || EXPLICIT_SREEDHAREEYAM_PRODUCT_PATTERN.test(searchQuery));
+      (hasRelevantHits || EXPLICIT_SREEDHAREEYAM_PRODUCT_PATTERN.test(effectiveQuery));
 
     const shopChunks: RetrievedChunk[] = [];
     if (allowShopBoost) {

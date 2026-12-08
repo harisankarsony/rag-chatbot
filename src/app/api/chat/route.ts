@@ -3,10 +3,20 @@
 // retrieves deduplicated context from Upstash Vector, streams UI source citations
 // alongside Gemini output, and classifies upstream errors cleanly.
 
-import { ChatApiError, classifyChatError } from "@/lib/chat-errors";
+import {
+  ChatApiError,
+  classifyChatError,
+  extractRetryAfterSeconds,
+  isDailyQuotaError,
+  isRateLimitError,
+} from "@/lib/chat-errors";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { retrieveRelevantContext } from "@/lib/rag";
-import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import {
+  buildFeatureQuotaHeaders,
+  consumeFeatureQuota,
+  markFeatureRateLimited,
+} from "@/lib/rate-limit";
 import { google } from "@ai-sdk/google";
 import {
   convertToModelMessages,
@@ -105,28 +115,6 @@ function normalizeAndValidateMessages(rawBody: unknown): UIMessage[] {
 
 export async function POST(request: Request) {
   try {
-    const clientId = getClientIdentifier(request);
-    const rateLimit = checkRateLimit(clientId);
-
-    if (!rateLimit.allowed) {
-      return new Response(
-        JSON.stringify({
-          error: `Rate limit reached — please wait ${rateLimit.retryAfterSeconds} second${rateLimit.retryAfterSeconds === 1 ? "" : "s"} and try again.`,
-          code: "RATE_LIMITED",
-          retryAfterSeconds: rateLimit.retryAfterSeconds,
-        }),
-        {
-          status: 429,
-          headers: {
-            "Content-Type": "application/json",
-            "Retry-After": String(rateLimit.retryAfterSeconds),
-            "X-RateLimit-Limit": String(rateLimit.limit),
-            "X-RateLimit-Remaining": "0",
-          },
-        },
-      );
-    }
-
     if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
       throw new ChatApiError("GOOGLE_GENERATIVE_AI_API_KEY is not configured.", {
         status: 503,
@@ -145,21 +133,57 @@ export async function POST(request: Request) {
     }
 
     const normalizedMessages = normalizeAndValidateMessages(rawBody);
+    const rawLanguage =
+      rawBody && typeof rawBody === "object"
+        ? (rawBody as { language?: unknown }).language
+        : undefined;
+    const preferredLanguage =
+      typeof rawLanguage === "string" ? rawLanguage.trim() : undefined;
+
+    const quota = consumeFeatureQuota("chat");
+
+    if (!quota.allowed) {
+      const waitNotice =
+        quota.reason === "rpd"
+          ? "Daily capacity reached due to high traffic — please check back later."
+          : `Rate limit reached due to high traffic — please wait ${quota.retryAfterSeconds} second${quota.retryAfterSeconds === 1 ? "" : "s"} and try again.`;
+      return new Response(
+        JSON.stringify({
+          error: waitNotice,
+          code: "RATE_LIMITED",
+          reason: quota.reason,
+          retryAfterSeconds: quota.retryAfterSeconds,
+        }),
+        {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json",
+            ...buildFeatureQuotaHeaders(quota),
+          },
+        },
+      );
+    }
 
     const [{ context, sources }, modelMessages] = await Promise.all([
-      retrieveRelevantContext(normalizedMessages),
+      retrieveRelevantContext(normalizedMessages, preferredLanguage),
       convertToModelMessages(normalizedMessages),
     ]);
 
     const result = streamText({
       model: google(process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite"),
-      system: buildSystemPrompt(context),
+      system: buildSystemPrompt(context, preferredLanguage),
       messages: modelMessages,
       abortSignal: request.signal,
     });
 
     const handleStreamError = (err: unknown) => {
       console.error("Stream generation error:", err);
+      if (isRateLimitError(err)) {
+        markFeatureRateLimited("chat", {
+          isDaily: isDailyQuotaError(err),
+          retryAfterSeconds: extractRetryAfterSeconds(err),
+        });
+      }
       return classifyChatError(err).message;
     };
 
@@ -191,10 +215,7 @@ export async function POST(request: Request) {
 
     return createUIMessageStreamResponse({
       stream,
-      headers: {
-        "X-RateLimit-Limit": String(rateLimit.limit),
-        "X-RateLimit-Remaining": String(rateLimit.remaining),
-      },
+      headers: buildFeatureQuotaHeaders(quota),
     });
   } catch (error: unknown) {
     const classified = classifyChatError(error);
@@ -203,16 +224,24 @@ export async function POST(request: Request) {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    if (classified.status === 429 && classified.retryAfterSeconds) {
-      headers["Retry-After"] = String(classified.retryAfterSeconds);
+    let retryAfter = classified.retryAfterSeconds;
+    if (classified.code === "RATE_LIMITED") {
+      const isDaily = isDailyQuotaError(error);
+      retryAfter = markFeatureRateLimited("chat", {
+        isDaily,
+        retryAfterSeconds: retryAfter,
+      });
+      headers["Retry-After"] = String(retryAfter);
+      headers["X-Feature-Available"] = "0";
+      headers["X-Quota-Reason"] = isDaily ? "rpd" : "upstream";
     }
 
     return new Response(
       JSON.stringify({
         error: classified.message,
         code: classified.code,
-        ...(classified.retryAfterSeconds !== undefined
-          ? { retryAfterSeconds: classified.retryAfterSeconds }
+        ...(retryAfter !== undefined
+          ? { retryAfterSeconds: retryAfter }
           : {}),
       }),
       {

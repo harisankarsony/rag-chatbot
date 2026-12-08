@@ -3,12 +3,16 @@ import { cn } from "@/lib/utils";
 import { ChatMessage } from "@/types";
 import { ArrowUp, ArrowUpRight, Bot } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import MessageBubble from "./message-bubble";
+import MessageBubble, { type TtsPlaybackStatus } from "./message-bubble";
 
 interface MessageListProps {
   messages: ChatMessage[];
   isLoading?: boolean;
   onSelectPrompt?: (prompt: string) => void;
+  activeTtsMessageId?: string | null;
+  ttsStatus?: TtsPlaybackStatus;
+  ttsDisabledHint?: string | null;
+  onToggleSpeak?: (messageId: string, content: string) => void;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -46,6 +50,10 @@ export default function MessageList({
   messages,
   isLoading = false,
   onSelectPrompt,
+  activeTtsMessageId,
+  ttsStatus = "idle",
+  ttsDisabledHint = null,
+  onToggleSpeak,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -178,11 +186,11 @@ export default function MessageList({
             </div>
 
             <h2 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight text-foreground mb-1.5">
-              Sreedhareeyam Website Guide
+              Meet Netra
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground mb-2 leading-relaxed max-w-xl">
-              Explore Ayurvedic Netra Chikitsa (eye care), products, and
-              hospital therapies grounded on data from{" "}
+              Your Ayurvedic Netra Chikitsa (eye care) guide for treatments,
+              products, and hospital heritage from{" "}
               <a
                 href="https://www.sreedhareeyam.com"
                 target="_blank"
@@ -232,11 +240,16 @@ export default function MessageList({
               const isStreaming = Boolean(
                 isLoading && isLast && msg.role === "assistant",
               );
+              const msgTtsStatus: TtsPlaybackStatus =
+                msg.id === activeTtsMessageId ? ttsStatus : "idle";
               return (
                 <MessageBubble
                   key={msg?.id}
                   message={msg}
                   isStreaming={isStreaming}
+                  ttsStatus={msgTtsStatus}
+                  ttsDisabledHint={ttsDisabledHint}
+                  onToggleSpeak={onToggleSpeak}
                 />
               );
             })}

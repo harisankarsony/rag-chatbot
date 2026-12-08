@@ -102,6 +102,49 @@ export function isRateLimitError(err: unknown): boolean {
   );
 }
 
+export function isDailyQuotaError(err: unknown): boolean {
+  const text = getRawErrorText(err);
+  return /per\s*day|requests?\s*per\s*day|perday|daily|\brpd\b/i.test(text);
+}
+
+export function extractRetryAfterSeconds(err: unknown): number | undefined {
+  if (err instanceof ChatApiError && err.retryAfterSeconds !== undefined) {
+    return err.retryAfterSeconds;
+  }
+
+  if (err && typeof err === "object") {
+    const record = err as Record<string, unknown>;
+    const headersObj = record.headers;
+    if (headersObj && typeof headersObj === "object") {
+      const getter = (headersObj as { get?: unknown }).get;
+      const rawHeader =
+        typeof getter === "function"
+          ? (getter as (name: string) => unknown).call(
+              headersObj,
+              "retry-after",
+            )
+          : (headersObj as Record<string, unknown>)["retry-after"];
+      if (typeof rawHeader === "string" && /^\d+$/.test(rawHeader.trim())) {
+        const parsed = Number.parseInt(rawHeader.trim(), 10);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+    }
+  }
+
+  const text = getRawErrorText(err);
+  const hmsMatch = text.match(
+    /retry\s*(?:in|after)\s*(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i,
+  );
+  if (hmsMatch && (hmsMatch[1] || hmsMatch[2] || hmsMatch[3])) {
+    const hours = Number.parseInt(hmsMatch[1] || "0", 10) || 0;
+    const mins = Number.parseInt(hmsMatch[2] || "0", 10) || 0;
+    const secs = Number.parseFloat(hmsMatch[3] || "0") || 0;
+    const total = Math.ceil(hours * 3600 + mins * 60 + secs);
+    if (total > 0) return total;
+  }
+  return undefined;
+}
+
 /**
  * Classifies unknown server or provider exceptions into user-safe HTTP responses.
  */
@@ -118,11 +161,15 @@ export function classifyChatError(err: unknown): ClassifiedChatError {
   }
 
   if (isRateLimitError(err)) {
+    const retryAfterSeconds = extractRetryAfterSeconds(err);
+    const isDaily = isDailyQuotaError(err);
     return {
       status: 429,
       code: "RATE_LIMITED",
-      message:
-        "Rate limit reached — too many requests right now. Please wait a few seconds and retry.",
+      message: isDaily
+        ? "Daily quota reached due to high traffic — please check back after the daily reset."
+        : "Rate limit reached — too many requests right now. Please wait a few seconds and retry.",
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
     };
   }
 
@@ -142,7 +189,7 @@ export function classifyChatError(err: unknown): ClassifiedChatError {
     status === 502 ||
     status === 503 ||
     status === 504 ||
-    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|fetch failed|overloaded|service unavailable|\b503\b|\b504\b/i.test(
+    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|fetch failed|apiconnectionerror|overloaded|service unavailable|\b503\b|\b504\b/i.test(
       text,
     )
   ) {

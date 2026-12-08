@@ -1,18 +1,100 @@
 import { WaterDropletEffect } from "@/components/chat/water-droplet-effect";
 import { ThemeProvider } from "@/components/theme-provider";
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import {
+  JetBrains_Mono,
+  Noto_Sans_Arabic,
+  Noto_Sans_Bengali,
+  Noto_Sans_Devanagari,
+  Noto_Sans_Gujarati,
+  Noto_Sans_Kannada,
+  Noto_Sans_Malayalam,
+  Noto_Sans_Tamil,
+  Noto_Sans_Telugu,
+  Plus_Jakarta_Sans,
+} from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-ui",
   subsets: ["latin"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetBrainsMono = JetBrains_Mono({
+  variable: "--font-code",
   subsets: ["latin"],
+  display: "swap",
 });
+
+const notoMalayalam = Noto_Sans_Malayalam({
+  variable: "--font-ml",
+  subsets: ["malayalam"],
+  display: "swap",
+  preload: false,
+});
+
+const notoDevanagari = Noto_Sans_Devanagari({
+  variable: "--font-devanagari",
+  subsets: ["devanagari"],
+  display: "swap",
+  preload: false,
+});
+
+const notoTamil = Noto_Sans_Tamil({
+  variable: "--font-ta",
+  subsets: ["tamil"],
+  display: "swap",
+  preload: false,
+});
+
+const notoKannada = Noto_Sans_Kannada({
+  variable: "--font-kn",
+  subsets: ["kannada"],
+  display: "swap",
+  preload: false,
+});
+
+const notoTelugu = Noto_Sans_Telugu({
+  variable: "--font-te",
+  subsets: ["telugu"],
+  display: "swap",
+  preload: false,
+});
+
+const notoBengali = Noto_Sans_Bengali({
+  variable: "--font-bn",
+  subsets: ["bengali"],
+  display: "swap",
+  preload: false,
+});
+
+const notoGujarati = Noto_Sans_Gujarati({
+  variable: "--font-gu",
+  subsets: ["gujarati"],
+  display: "swap",
+  preload: false,
+});
+
+const notoArabic = Noto_Sans_Arabic({
+  variable: "--font-ar",
+  subsets: ["arabic"],
+  display: "swap",
+  preload: false,
+});
+
+const fontVariablesClass = [
+  plusJakartaSans.variable,
+  jetBrainsMono.variable,
+  notoMalayalam.variable,
+  notoDevanagari.variable,
+  notoTamil.variable,
+  notoKannada.variable,
+  notoTelugu.variable,
+  notoBengali.variable,
+  notoGujarati.variable,
+  notoArabic.variable,
+].join(" ");
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -22,9 +104,9 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Sreedhareeyam Guide | RAG Learning Project",
+  title: "Netra | Sreedhareeyam Ayurvedic Guide",
   description:
-    "An educational RAG chatbot exploring Ayurvedic eye care and holistic treatments from sreedhareeyam.com. (Independent learning project — not directly affiliated with Sreedhareeyam).",
+    "Netra is an educational multilingual RAG chatbot with voice support exploring Ayurvedic eye care and holistic treatments from sreedhareeyam.com. (Independent learning project — not directly affiliated with Sreedhareeyam).",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -32,7 +114,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${fontVariablesClass} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>

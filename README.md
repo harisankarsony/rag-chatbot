@@ -1,4 +1,4 @@
-# RAG Chatbot — Architecture
+# Netra — RAG Chatbot Architecture
 
 ## Overview
 
@@ -160,8 +160,15 @@ FIRECRAWL_API_KEY=your_firecrawl_api_key
 
 # Optional Configuration
 # GEMINI_MODEL=gemini-3.5-flash-lite
-# CHAT_RATE_LIMIT_MAX=20
-# CHAT_RATE_LIMIT_WINDOW_MS=60000
+# GEMINI_TRANSCRIBE_MODEL=gemini-3.5-transcribe
+# GEMINI_TTS_MODEL=gemini-3.8-flash-lite-tts
+# GEMINI_TTS_VOICE=Sulafat
+# GEMINI_CHAT_RPM=15
+# GEMINI_CHAT_RPD=500
+# GEMINI_TRANSCRIBE_RPM=3
+# GEMINI_TRANSCRIBE_RPD=25
+# GEMINI_TTS_RPM=3
+# GEMINI_TTS_RPD=10
 ```
 
 ### 2. API Route (`/api/chat/route.ts`)
