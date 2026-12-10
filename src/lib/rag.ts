@@ -1,13 +1,15 @@
 /**
- * RAG Retrieval Pipeline — Phase 4 (D15)
+ * RAG retrieval pipeline for Sreedhareeyam knowledge base queries.
  *
- * Embeds the user's query (with lightweight multi-turn follow-up context),
- * queries Upstash Vector, applies relevance thresholding, and performs
+ * Translates non-English queries in parallel with direct embedding, fans out comparison
+ * sub-queries when needed, queries Upstash Vector with relevance filtering, and performs
  * mirror-aware per-page deduplication before formatting context for Gemini.
  */
 
 import { isAuthConfigError, isRateLimitError } from "@/lib/chat-errors";
-import { embedText } from "@/lib/gemini";
+import { embedText, translateQueryToEnglish } from "@/lib/gemini";
+import { isRomanizedNonEnglishQuery } from "@/lib/language-detect";
+import { getLanguageOption } from "@/lib/languages";
 import { formatContext } from "@/lib/prompts";
 import { getVectorIndex } from "@/lib/upstash";
 import type { Source } from "@/types";
@@ -261,38 +263,93 @@ function mapRawMatches(
   return filtered;
 }
 
+function shouldTranslateForSearch(query: string, languageId?: string): boolean {
+  if (/[^\x00-\x7F]/.test(query)) return true;
+  if (isRomanizedNonEnglishQuery(query, languageId)) return true;
+  const lang = getLanguageOption(languageId);
+  return lang.id !== "auto" && lang.id !== "en";
+}
+
 /**
  * Runs query embedding + Upstash Vector search and returns deduplicated chunks,
  * a formatted context block for the system prompt, and deduplicated sources.
  */
 export async function retrieveRelevantContext(
   messages: UIMessage[],
+  languageId?: string,
 ): Promise<RetrievalResult> {
   const empty: RetrievalResult = { chunks: [], context: undefined, sources: [] };
-  const searchQuery = buildSearchQuery(messages);
-  if (!searchQuery) {
+  const rawSearchQuery = buildSearchQuery(messages);
+  if (!rawSearchQuery) {
     return empty;
+  }
+
+  let effectiveQuery = rawSearchQuery;
+  let precomputedRawVector: number[] | null = null;
+
+  if (shouldTranslateForSearch(rawSearchQuery, languageId)) {
+    // Run direct multilingual embedding and English query translation in parallel
+    // so a slow/timed-out translation never stalls retrieval.
+    const [rawEmbedResult, translateResult] = await Promise.allSettled([
+      embedText(rawSearchQuery),
+      translateQueryToEnglish(rawSearchQuery),
+    ]);
+
+    if (rawEmbedResult.status === "fulfilled") {
+      precomputedRawVector = rawEmbedResult.value;
+    }
+
+    if (translateResult.status === "fulfilled") {
+      const translated = translateResult.value.trim();
+      if (translated) {
+        effectiveQuery = translated;
+      }
+      if (PURE_GREETING_PATTERN.test(effectiveQuery)) {
+        return empty;
+      }
+    } else {
+      const err = translateResult.reason;
+      if (isAuthConfigError(err)) {
+        throw err;
+      }
+      console.warn(
+        "Query translation failed/timed out; falling back to direct multilingual embedding:",
+        err,
+      );
+    }
   }
 
   let queryVectors: number[][];
   try {
-    const comparisonSides = extractComparisonSubQueries(searchQuery);
+    const comparisonSides = extractComparisonSubQueries(effectiveQuery);
     const queriesToEmbed = comparisonSides
-      ? [searchQuery, comparisonSides[0], comparisonSides[1]]
-      : [searchQuery];
+      ? [effectiveQuery, comparisonSides[0], comparisonSides[1]]
+      : [effectiveQuery];
 
-    queryVectors = await Promise.all(queriesToEmbed.map((q) => embedText(q)));
+    if (
+      precomputedRawVector &&
+      queriesToEmbed.length === 1 &&
+      effectiveQuery === rawSearchQuery
+    ) {
+      queryVectors = [precomputedRawVector];
+    } else {
+      queryVectors = await Promise.all(queriesToEmbed.map((q) => embedText(q)));
+    }
   } catch (error: unknown) {
     if (isAuthConfigError(error) || isRateLimitError(error)) {
       throw error;
     }
-    console.warn("Embedding failed, continuing without retrieved context:", error);
-    return empty;
+    if (precomputedRawVector) {
+      queryVectors = [precomputedRawVector];
+    } else {
+      console.warn("Embedding failed, continuing without retrieved context:", error);
+      return empty;
+    }
   }
 
   try {
     const vectorIndex = getVectorIndex();
-    const wantsProducts = PRODUCT_INTENT_PATTERN.test(searchQuery);
+    const wantsProducts = PRODUCT_INTENT_PATTERN.test(effectiveQuery);
 
     const queryPromises = queryVectors.map((vector, idx) =>
       withTimeout(
@@ -331,7 +388,7 @@ export async function retrieveRelevantContext(
 
     const allowShopBoost =
       wantsProducts &&
-      (hasRelevantHits || EXPLICIT_SREEDHAREEYAM_PRODUCT_PATTERN.test(searchQuery));
+      (hasRelevantHits || EXPLICIT_SREEDHAREEYAM_PRODUCT_PATTERN.test(effectiveQuery));
 
     const shopChunks: RetrievedChunk[] = [];
     if (allowShopBoost) {

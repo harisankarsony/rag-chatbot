@@ -1,5 +1,5 @@
 /**
- * Test query script — D14: Verify & Iterate
+ * Vector retrieval verification script against Upstash Vector and Gemini embeddings.
  *
  * Usage:
  *   npm run test-query "Where is Sreedhareeyam hospital located?"

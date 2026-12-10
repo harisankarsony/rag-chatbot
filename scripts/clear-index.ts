@@ -1,9 +1,9 @@
 /**
- * Utility script — wipes all vectors from the Upstash index.
- * Run with:  pnpm run clear-index
+ * Utility script — wipes all vectors from the Upstash Vector index.
+ * Run with:  npm run clear-index
  *            (or: npx tsx --env-file=.env.local scripts/clear-index.ts)
  *
- * ⚠️  This is irreversible — you'll need to re-run ingest.ts afterwards.
+ * ⚠️  This is irreversible — re-run `npm run ingest` afterwards to repopulate.
  */
 
 import { Index } from "@upstash/vector";

@@ -1,6 +1,10 @@
-// Phase 1 — D5: Markdown rendering for assistant messages
+/**
+ * Renders an individual user or assistant chat turn with Markdown formatting,
+ * collapsible cited source links, audio narration controls, and copy actions.
+ */
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { getUiStrings, type UiStrings } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ChatMessage, Source } from "@/types";
 import {
@@ -10,15 +14,29 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Loader2,
+  Square,
   User,
+  Volume2,
 } from "lucide-react";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import QuotaHint from "./quota-hint";
+
+export type TtsPlaybackStatus = "idle" | "loading" | "playing";
+
 interface MessageBubbleProps {
   message: ChatMessage;
   isStreaming?: boolean;
+  wasInterrupted?: boolean;
+  ttsStatus?: TtsPlaybackStatus;
+  ttsDisabledHint?: string | null;
+  ttsTooltip?: string | null;
+  ttsUsingFallback?: boolean;
+  onToggleSpeak?: (messageId: string, content: string) => void;
+  ui?: UiStrings;
 }
 
 function formatTime(date?: Date): string {
@@ -78,6 +96,13 @@ function formatSourceDisplay(source: Source): {
 export default function MessageBubble({
   message,
   isStreaming = false,
+  wasInterrupted = false,
+  ttsStatus = "idle",
+  ttsDisabledHint = null,
+  ttsTooltip = null,
+  ttsUsingFallback = false,
+  onToggleSpeak,
+  ui = getUiStrings("en"),
 }: MessageBubbleProps) {
   const isUser = message.role === "user";
   const [copied, setCopied] = useState(false);
@@ -128,7 +153,9 @@ export default function MessageBubble({
       >
         {isUser ? (
           <>
-            <p className="whitespace-pre-wrap">{message.content}</p>
+            <p dir="auto" className="whitespace-pre-wrap chat-readable">
+              {message.content}
+            </p>
             <div className="flex items-center justify-end gap-1.5 mt-2 pt-1.5 border-t border-emerald-900/15 dark:border-emerald-300/30 text-xs select-none">
               {timeString && (
                 <time
@@ -142,8 +169,8 @@ export default function MessageBubble({
                 type="button"
                 onClick={handleCopy}
                 className="inline-flex items-center justify-center min-h-6 min-w-6 px-2 py-1 rounded-md border border-transparent text-[#111b21]/75 hover:bg-emerald-900/15 hover:text-[#111b21] hover:border-emerald-900/30 dark:text-[#e9edef]/80 dark:hover:bg-emerald-300/20 dark:hover:text-white dark:hover:border-emerald-200/45 transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-                aria-label={copied ? "Copied to clipboard" : "Copy message"}
-                title={copied ? "Copied!" : "Copy message"}
+                aria-label={copied ? ui.copiedAria : ui.copyMessage}
+                title={copied ? ui.copied : ui.copyMessage}
               >
                 {copied ? (
                   <Check
@@ -158,8 +185,9 @@ export default function MessageBubble({
           </>
         ) : (
           <>
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+            <div dir="auto" className="chat-readable">
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
               components={{
                 // Headings
                 h1: ({ children }) => (
@@ -291,12 +319,13 @@ export default function MessageBubble({
               }}
             >
               {message.content}
-            </ReactMarkdown>
+              </ReactMarkdown>
+            </div>
 
             {isStreaming && (
               <span
                 role="status"
-                aria-label="Generating response..."
+                aria-label={ui.generatingResponse}
                 className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 select-none mt-2 align-middle"
               >
                 <span
@@ -314,7 +343,13 @@ export default function MessageBubble({
               </span>
             )}
 
-            {/* Assistant Grounded Source Citations (D16) */}
+            {!isStreaming && wasInterrupted && (
+              <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                {ui.interruptedNotice}
+              </p>
+            )}
+
+            {/* Collapsible Source Citations */}
             {!isStreaming && message.sources && message.sources.length > 0 && (
               <details
                 open
@@ -329,7 +364,7 @@ export default function MessageBubble({
                     className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
                     aria-hidden="true"
                   />
-                  <span>Sources</span>
+                  <span>{ui.sources}</span>
                   <span className="text-[0.68rem] font-semibold px-1.5 py-0.5 leading-none rounded-full bg-emerald-100/90 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 tabular-nums">
                     {message.sources.length}
                   </span>
@@ -373,7 +408,7 @@ export default function MessageBubble({
                             className="h-3 w-3 shrink-0 text-emerald-600/80 dark:text-emerald-400/80 group-hover/source:translate-x-0.5 group-hover/source:-translate-y-0.5 transition-transform"
                             aria-hidden="true"
                           />
-                          <span className="sr-only"> (opens in new tab)</span>
+                          <span className="sr-only"> {ui.opensInNewTab}</span>
                         </a>
                       </li>
                     );
@@ -382,7 +417,7 @@ export default function MessageBubble({
               </details>
             )}
 
-            {/* Assistant Bubble Footer: Timestamp & Copy Button */}
+            {/* Assistant Bubble Footer: Timestamp, Listen, & Copy Controls */}
             <div className="flex items-center justify-between gap-3 mt-2.5 pt-2 border-t border-border/80 dark:border-zinc-700 text-xs text-muted-foreground select-none">
               {timeString ? (
                 <time
@@ -394,22 +429,116 @@ export default function MessageBubble({
               ) : (
                 <span />
               )}
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="inline-flex items-center justify-center min-h-6 min-w-6 gap-1 px-2 py-1 rounded-md border border-transparent text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:hover:border-emerald-400/50 transition-all cursor-pointer text-[0.7rem] font-medium active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-                aria-label={copied ? "Copied to clipboard" : "Copy response"}
-                title={copied ? "Copied!" : "Copy response"}
-              >
-                {copied ? (
-                  <Check
-                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 stroke-[2.5]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 stroke-2" aria-hidden="true" />
-                )}
-              </button>
+              <div className="flex items-center gap-1.5">
+                {!isStreaming && onToggleSpeak && message.content.trim() && (() => {
+                  const isBusy =
+                    ttsStatus === "playing" || ttsStatus === "loading";
+                  const showPaused = Boolean(ttsDisabledHint && !isBusy);
+                  const activeHint = showPaused
+                    ? ttsDisabledHint
+                    : !isBusy
+                      ? ttsTooltip
+                      : null;
+                  const showBackup = Boolean(
+                    !showPaused && !isBusy && ttsUsingFallback && ttsTooltip,
+                  );
+                  return (
+                    <QuotaHint
+                      hint={activeHint}
+                      tone={showPaused || showBackup ? "warning" : "neutral"}
+                      placement="top"
+                      align="end"
+                    >
+                      {({ tooltipId, showTouchHint }) => (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (showPaused) {
+                              showTouchHint();
+                              return;
+                            }
+                            onToggleSpeak(message.id, message.content);
+                          }}
+                          aria-disabled={showPaused || undefined}
+                          aria-describedby={activeHint ? tooltipId : undefined}
+                          aria-pressed={showPaused ? undefined : ttsStatus === "playing"}
+                          aria-label={
+                            showPaused
+                              ? ui.listenPausedAria
+                              : ttsStatus === "loading"
+                                ? ui.listenGeneratingAria
+                                : ttsStatus === "playing"
+                                  ? ui.listenStopAria
+                                  : ttsTooltip
+                                    ? `${ui.listenStartAria} — ${ttsTooltip}`
+                                    : ui.listenStartAria
+                          }
+                          title={
+                            activeHint
+                              ? undefined
+                              : ttsStatus === "loading"
+                                ? ui.listenGeneratingTitle
+                                : ui.listenStopTitle
+                          }
+                          className={cn(
+                            "relative inline-flex items-center justify-center min-h-6 min-w-6 gap-1 px-2 py-1 rounded-md border transition-all text-[0.7rem] font-medium focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
+                            showPaused
+                              ? "border-amber-500/30 bg-amber-500/10 text-muted-foreground/60 cursor-not-allowed dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-zinc-500"
+                              : isBusy
+                                ? "bg-emerald-500/20 text-emerald-800 border-emerald-500/45 dark:bg-emerald-500/25 dark:text-emerald-200 dark:border-emerald-400/50 cursor-pointer active:scale-95"
+                                : "border-transparent text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:hover:border-emerald-400/50 cursor-pointer active:scale-95",
+                          )}
+                        >
+                          {ttsStatus === "loading" ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : ttsStatus === "playing" ? (
+                            <Square
+                              className="h-3 w-3 fill-current"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Volume2
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {(showPaused || showBackup) && (
+                            <span
+                              className={cn(
+                                "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+                                showPaused
+                                  ? "bg-amber-500"
+                                  : "bg-emerald-700 dark:bg-emerald-500",
+                              )}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      )}
+                    </QuotaHint>
+                  );
+                })()}
+
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="inline-flex items-center justify-center min-h-6 min-w-6 gap-1 px-2 py-1 rounded-md border border-transparent text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 dark:hover:border-emerald-400/50 transition-all cursor-pointer text-[0.7rem] font-medium active:scale-95 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                  aria-label={copied ? ui.copiedAria : ui.copyResponse}
+                  title={copied ? ui.copied : ui.copyResponse}
+                >
+                  {copied ? (
+                    <Check
+                      className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 stroke-[2.5]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 stroke-2" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
           </>
         )}

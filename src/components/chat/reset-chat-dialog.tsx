@@ -1,6 +1,7 @@
-/*  */ "use client";
+"use client";
 
 import { Button } from "@/components/ui/button";
+import { getUiStrings, type UiStrings } from "@/lib/i18n";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
@@ -8,6 +9,7 @@ interface ResetChatDialogProps {
   open: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  ui?: UiStrings;
 }
 
 function isOutsideDialogBounds(
@@ -24,10 +26,15 @@ function isOutsideDialogBounds(
   );
 }
 
+/**
+ * Confirmation modal shown before clearing an active conversation and returning home.
+ * Handles both native `<dialog closedby="any">` and pointer-bounds fallback backdrop dismiss.
+ */
 export default function ResetChatDialog({
   open,
   onCancel,
   onConfirm,
+  ui = getUiStrings("en"),
 }: ResetChatDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutsideRef = useRef(false);
@@ -104,14 +111,13 @@ export default function ResetChatDialog({
               id="confirm-reset-title"
               className="text-lg font-semibold tracking-tight text-foreground"
             >
-              Delete chat and start over?
+              {ui.resetTitle}
             </h1>
             <p
               id="confirm-reset-description"
               className="mt-1.5 text-[0.95rem] sm:text-base leading-relaxed text-muted-foreground"
             >
-              Going back will permanently delete your current chat messages and
-              history, and return you to a fresh conversation.
+              {ui.resetDescription}
             </p>
           </div>
         </div>
@@ -125,7 +131,7 @@ export default function ResetChatDialog({
             onClick={onCancel}
             className="h-10 px-4 text-[0.92rem] border border-zinc-300 bg-zinc-100/90 text-foreground hover:bg-zinc-200 hover:border-zinc-400 hover:text-foreground dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:hover:bg-zinc-700 dark:hover:border-zinc-500 dark:hover:text-white transition-all shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           >
-            Cancel
+            {ui.resetCancel}
           </Button>
           <Button
             type="button"
@@ -134,7 +140,7 @@ export default function ResetChatDialog({
             onClick={onConfirm}
             className="h-10 px-4 text-[0.92rem] border border-red-800/40 bg-red-700 text-white hover:bg-red-800 hover:border-red-900/60 hover:text-white hover:shadow-md hover:shadow-red-950/20 dark:border-red-700/60 dark:bg-red-800 dark:text-white dark:hover:bg-red-600 dark:hover:border-red-500 dark:hover:text-white dark:hover:shadow-md dark:hover:shadow-red-950/50 transition-all shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           >
-            Delete &amp; Start Over
+            {ui.resetConfirm}
           </Button>
         </div>
       </div>
