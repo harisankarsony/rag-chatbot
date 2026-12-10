@@ -1,4 +1,4 @@
-/*  */ "use client";
+"use client";
 
 import { Button } from "@/components/ui/button";
 import { getUiStrings, type UiStrings } from "@/lib/i18n";
@@ -26,6 +26,10 @@ function isOutsideDialogBounds(
   );
 }
 
+/**
+ * Confirmation modal shown before clearing an active conversation and returning home.
+ * Handles both native `<dialog closedby="any">` and pointer-bounds fallback backdrop dismiss.
+ */
 export default function ResetChatDialog({
   open,
   onCancel,

@@ -20,6 +20,10 @@ interface MessageListProps {
   ui?: UiStrings;
 }
 
+/**
+ * Scrollable conversation viewport displaying the localized landing hero when empty,
+ * streamed message bubbles, typing/generating indicators, and a scroll-to-top button.
+ */
 export default function MessageList({
   messages,
   isLoading = false,

@@ -4,6 +4,7 @@
  * European languages, and language name aliases.
  */
 
+/** Distinctive Marathi words used to separate Marathi from Hindi within the shared Devanagari script. */
 const MARATHI_DEVANAGARI_PATTERN =
   /(?:आहे|आहेत|नाही|काय|कुठे|कसे|कसा|कशी|तुम्ही|तुमचे|माझ्या|माझे|मध्ये|येथे|सांगा|डोळे|डोळ्यांचे|औषध|उपचार|मिळेल|पाहिजे|होते|करतात|बद्दल)/;
 

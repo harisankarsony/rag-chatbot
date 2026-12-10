@@ -623,6 +623,9 @@ function buildFeatureAvailabilityFromStates(
   };
 }
 
+/**
+ * Reads combined availability across all configured provider tiers for a single feature.
+ */
 export async function getFeatureAvailability(
   feature: RateLimitedFeature,
   now = Date.now(),
@@ -632,6 +635,9 @@ export async function getFeatureAvailability(
   return buildFeatureAvailabilityFromStates(feature, configuredIds, states, now);
 }
 
+/**
+ * Fetches availability for chat, voice input, and TTS in a single batched state read.
+ */
 export async function getAllFeatureAvailability(
   now = Date.now(),
 ): Promise<Record<RateLimitedFeature, FeatureAvailability>> {
@@ -812,8 +818,7 @@ export async function markTierRateLimited(
 }
 
 /**
- * Atomically checks project-wide RPM + RPD + cooldown limits for a single-tier feature
- * (used cleanly by `/api/chat` and `retrieveRelevantContext`).
+ * Consumes quota on a feature's primary tier and reports resulting availability across all tiers.
  */
 export async function consumeFeatureQuota(
   feature: RateLimitedFeature,
@@ -866,6 +871,10 @@ export async function markFeatureRateLimited(
   return markTierRateLimited(primaryTier, options);
 }
 
+/**
+ * Serializes live quota, active provider tier, and retry timing into standard HTTP headers
+ * so the client updates UI availability without waiting for a separate `/api/limits` poll.
+ */
 export function buildFeatureQuotaHeaders(
   input:
     | FeatureAvailability

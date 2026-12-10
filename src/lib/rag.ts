@@ -1,8 +1,8 @@
 /**
- * RAG Retrieval Pipeline — Phase 4 (D15)
+ * RAG retrieval pipeline for Sreedhareeyam knowledge base queries.
  *
- * Embeds the user's query (with lightweight multi-turn follow-up context),
- * queries Upstash Vector, applies relevance thresholding, and performs
+ * Translates non-English queries in parallel with direct embedding, fans out comparison
+ * sub-queries when needed, queries Upstash Vector with relevance filtering, and performs
  * mirror-aware per-page deduplication before formatting context for Gemini.
  */
 

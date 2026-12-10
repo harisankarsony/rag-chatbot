@@ -1,3 +1,10 @@
+/**
+ * Text-to-speech endpoint (/api/tts).
+ * Strips markdown into speakable text, selects an available Gemini TTS tier with
+ * primary-to-fallback failover, awaits the first PCM audio chunk before committing
+ * the HTTP 200 stream, and streams raw 24 kHz mono 16-bit PCM frames to the browser.
+ */
+
 import {
   ChatApiError,
   classifyChatError,
@@ -206,6 +213,8 @@ export async function POST(request: Request) {
       );
     }
 
+    // Pull the first PCM chunk before sending response headers so tier failures can still
+    // fail over or return structured 429/5xx JSON instead of corrupting an audio stream.
     const activeStream = speechStream;
     let sentFirstChunk = false;
 

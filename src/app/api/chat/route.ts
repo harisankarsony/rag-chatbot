@@ -1,7 +1,9 @@
-// Phase 4 — D15–D18: API route + RAG retrieval + Gemini streaming + edge-case hardening
-// Accepts a conversation, enforces per-client rate limits & payload validation,
-// retrieves deduplicated context from Upstash Vector, streams UI source citations
-// alongside Gemini output, and classifies upstream errors cleanly.
+/**
+ * Streaming RAG chat endpoint (/api/chat).
+ * Validates incoming turns, enforces project-wide chat quotas, detects the query language,
+ * retrieves deduplicated context from Upstash Vector, streams cited Gemini responses with
+ * first-token failover, and isolates mid-stream errors from client state.
+ */
 
 import {
   ChatApiError,
@@ -216,6 +218,8 @@ export async function POST(request: Request) {
         ? "gemini-3.1-flash-lite"
         : "gemini-flash-lite-latest";
 
+    // Fail over before the first emitted token when the primary model stalls or errors;
+    // once streaming begins, enforce an idle chunk timeout to avoid silent hangs.
     const FIRST_TOKEN_FAILOVER_MS = 10_000;
     const CHUNK_IDLE_TIMEOUT_MS = 18_000;
 
@@ -294,6 +298,8 @@ export async function POST(request: Request) {
 
     const guardedResultStream = new ReadableStream({
       async start(controller) {
+        // Track whether a terminal error chunk was already emitted so trailing upstream
+        // "finish" events never overwrite a rate-limit or specific failure message.
         let terminalErrorEmitted = false;
 
         const emitRateLimitStreamError = async (err: unknown) => {

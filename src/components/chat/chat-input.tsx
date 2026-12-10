@@ -104,6 +104,10 @@ interface PendingStopAction {
   notice?: string | null;
 }
 
+/**
+ * Chat composer supporting keyboard submit, MediaRecorder voice capture with Web Audio VAD
+ * silence auto-send, `/api/transcribe` uploads, stop/cancel controls, and quota hints.
+ */
 interface ChatInputProps {
   onSend: (message: string, languageOverride?: string) => void;
   onStop?: () => void;

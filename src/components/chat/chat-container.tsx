@@ -1,4 +1,8 @@
-// Phase 2 — D8: Connected UI to /api/chat with Vercel AI SDK useChat()
+/**
+ * Top-level chat shell connecting Vercel AI SDK `useChat()` streaming to `/api/chat`,
+ * automatic language detection + localized UI syncing, voice input, progressive PCM/WAV
+ * speech playback, and live quota status indicators.
+ */
 
 "use client";
 

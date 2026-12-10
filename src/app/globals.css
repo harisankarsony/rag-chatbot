@@ -420,7 +420,7 @@ html.dark .water-drop-ripple {
   background: radial-gradient(circle, rgba(56, 189, 248, 0.4) 0%, rgba(56, 189, 248, 0.1) 60%, transparent 80%);
 }
 
-/* Native <details> disclosure styling for Assistant Source Citations (D16) */
+/* Native <details> disclosure styling and height transition for Assistant Source Citations */
 .sources-summary {
   list-style: none;
 }

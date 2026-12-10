@@ -1,6 +1,6 @@
-// Phase 1 — D4: Theme toggle button (Sun / Moon)
-
 "use client";
+
+/** Light/dark theme toggle button backed by next-themes. */
 
 import { Button } from "@/components/ui/button";
 import { Moon, Sun } from "lucide-react";

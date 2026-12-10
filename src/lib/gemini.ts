@@ -1,3 +1,7 @@
+/**
+ * Shared Gemini API client wrapper covering embeddings, query translation, language
+ * detection, transcript script normalization, speech-to-text, and streaming PCM TTS.
+ */
 import { ChatApiError } from "@/lib/chat-errors";
 import { normalizeProviderLanguageName } from "@/lib/language-detect";
 import { GoogleGenAI } from "@google/genai";
@@ -283,6 +287,8 @@ export async function synthesizeSpeech(text: string): Promise<{
           },
         ],
         response_format: { type: "audio" },
+        // Pin a deterministic seed alongside the fixed voice so narrator timbre and speed
+        // stay consistent across repeated replies.
         generation_config: {
           seed: DEFAULT_TTS_SEED,
           speech_config: [
@@ -363,6 +369,8 @@ export async function openSpeechStream(
           mime_type: "audio/l16",
           sample_rate: DEFAULT_TTS_SAMPLE_RATE,
         },
+        // Pin a deterministic seed alongside the fixed voice so narrator timbre and speed
+        // stay consistent across repeated replies.
         generation_config: {
           seed: DEFAULT_TTS_SEED,
           speech_config: [

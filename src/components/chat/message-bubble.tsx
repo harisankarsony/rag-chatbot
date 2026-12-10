@@ -1,4 +1,7 @@
-// Phase 1 — D5: Markdown rendering for assistant messages
+/**
+ * Renders an individual user or assistant chat turn with Markdown formatting,
+ * collapsible cited source links, audio narration controls, and copy actions.
+ */
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getUiStrings, type UiStrings } from "@/lib/i18n";
@@ -346,7 +349,7 @@ export default function MessageBubble({
               </p>
             )}
 
-            {/* Assistant Grounded Source Citations (D16) */}
+            {/* Collapsible Source Citations */}
             {!isStreaming && message.sources && message.sources.length > 0 && (
               <details
                 open
@@ -414,7 +417,7 @@ export default function MessageBubble({
               </details>
             )}
 
-            {/* Assistant Bubble Footer: Timestamp & Copy Button */}
+            {/* Assistant Bubble Footer: Timestamp, Listen, & Copy Controls */}
             <div className="flex items-center justify-between gap-3 mt-2.5 pt-2 border-t border-border/80 dark:border-zinc-700 text-xs text-muted-foreground select-none">
               {timeString ? (
                 <time

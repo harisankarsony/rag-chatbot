@@ -1,3 +1,10 @@
+/**
+ * Speech-to-text endpoint (/api/transcribe).
+ * Validates uploaded audio clips, transcribes via Gemini 3.5 Transcribe without forcing
+ * an explicit language bias, detects the spoken language, normalizes romanized Indic
+ * output back into native script when needed, and attaches live quota headers.
+ */
+
 import {
   ChatApiError,
   classifyChatError,
@@ -44,6 +51,7 @@ const SUPPORTED_AUDIO_MIMES = new Set([
   "audio/webm",
 ]);
 
+/** Maps browser MediaRecorder MIME variants to Gemini-accepted audio MIME types. */
 function normalizeAudioMimeType(rawType: string): string {
   const base = rawType.split(";")[0]?.trim().toLowerCase() ?? "";
   if (!base) return "audio/webm";
@@ -146,6 +154,8 @@ export async function POST(request: Request) {
           }
         }
 
+        // Convert romanized Indic transcripts (e.g. Manglish/Hinglish) back to native
+        // script only when heuristic detection confirms the spoken language.
         const targetOption = getLanguageOption(detectedLanguage);
         if (
           targetOption.id !== "auto" &&

@@ -1,5 +1,5 @@
 /**
- * Data ingestion script — D11 · D12 · D13 · D14
+ * Knowledge-base ingestion script for Sreedhareeyam RAG retrieval.
  *
  * Run with:
  *   npm run ingest                  (ingest from cache if present, else crawl)
@@ -7,11 +7,11 @@
  *   npm run ingest -- --fetch-missing (also scrape missed core eye-care URLs into cache)
  *
  * Pipeline:
- *  1. Crawl https://www.sreedhareeyam.com/ with Firecrawl (or load cache) (D11)
- *  2. Strip navbars, cookie modals, map widgets, sitemaps, and duplicates (D14)
- *  3. Split cleaned markdown via RecursiveCharacterTextSplitter (D12/D14)
- *  4. Embed chunks with Gemini gemini-embedding-001 (768 dims) (D13)
- *  5. Batch-upsert vectors + metadata into Upstash Vector (D13)
+ *  1. Crawl https://www.sreedhareeyam.com/ with Firecrawl (or load local cache)
+ *  2. Strip navbars, cookie modals, map widgets, sitemaps, and duplicate boilerplate
+ *  3. Split cleaned Markdown via RecursiveCharacterTextSplitter
+ *  4. Embed chunks with Gemini gemini-embedding-001 (768 dimensions)
+ *  5. Batch-upsert vectors + metadata into Upstash Vector
  */
 
 import crypto from "crypto";
@@ -577,7 +577,7 @@ async function main() {
   console.log(`    Cleaned pages : ${cleanedPages.length}`);
   console.log(`    Chunks stored : ${totalUpserted}`);
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("\n✅  Checkpoint: Run `npm run test-query -- --suite` to verify D14 retrieval.");
+  console.log("\n✅  Next step: Run `npm run test-query -- --suite` to verify retrieval quality.");
 }
 
 main().catch((err) => {

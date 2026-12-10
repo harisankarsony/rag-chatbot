@@ -176,6 +176,7 @@ export async function playStreamingPcmResponse({
 
       rawChunks.push(value);
 
+      // Carry over trailing unaligned bytes so every frame starts cleanly on a 16-bit PCM boundary.
       let combined: Uint8Array;
       if (leftover.byteLength > 0) {
         combined = new Uint8Array(leftover.byteLength + value.byteLength);

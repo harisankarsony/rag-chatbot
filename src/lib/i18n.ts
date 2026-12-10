@@ -1,3 +1,8 @@
+/**
+ * Localized UI strings, starter prompts, quota tooltips, and mapped error messages
+ * for all 12 supported languages (plus English base fallback).
+ */
+
 export interface SuggestedPromptItem {
   icon: string;
   title: string;

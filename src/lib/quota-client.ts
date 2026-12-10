@@ -1,3 +1,7 @@
+/**
+ * Client-side quota status defaults, header parsers, tooltip formatters, and
+ * localized error message mapping shared across chat, STT, and TTS components.
+ */
 import type { UiStrings } from "@/lib/i18n";
 
 export type RateLimitedFeatureKey = "chat" | "transcribe" | "tts";
@@ -187,6 +191,9 @@ export function formatModelTooltip(
   return tpl.replace("{model}", provider);
 }
 
+/**
+ * Parses `X-Feature-*` / `X-Quota-*` / `Retry-After` response headers into client quota state.
+ */
 export function parseQuotaStatusFromResponse(
   res: Response,
   fallbackSeconds = 60,

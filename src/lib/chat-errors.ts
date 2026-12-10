@@ -1,5 +1,5 @@
 /**
- * Shared error types and classification helpers for RAG retrieval and /api/chat (D18).
+ * Shared error types and classification helpers for RAG retrieval and API routes.
  * Maps provider errors (rate limits, timeouts, auth failures, invalid inputs)
  * to safe, actionable user messages and appropriate HTTP status codes.
  */

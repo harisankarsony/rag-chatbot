@@ -8,6 +8,9 @@ interface LanguageSelectProps {
   label?: string;
 }
 
+/**
+ * Read-only status pill displaying the active or auto-detected response language.
+ */
 export default function LanguageSelect({
   value,
   label = "Response language",

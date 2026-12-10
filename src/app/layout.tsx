@@ -27,6 +27,8 @@ const jetBrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+// Primary UI and code fonts load immediately; regional script fonts defer download
+// via `preload: false` until characters in that script appear on screen.
 const notoMalayalam = Noto_Sans_Malayalam({
   variable: "--font-ml",
   subsets: ["malayalam"],
@@ -100,6 +102,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // Shrink the layout viewport when a mobile virtual keyboard opens so the input bar stays visible.
   interactiveWidget: "resizes-content",
 };
 

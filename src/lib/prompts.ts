@@ -1,10 +1,7 @@
 /**
- * Netra (Sreedhareeyam Ayurvedic Guide) — System Prompt & Prompt Engineering
- * Phase 2/4 — D9, D15, D17: Persona, domain boundaries, strict context grounding, and formatting
- *
- * Defines the persona, domain knowledge, conversational memory rules,
- * graceful unknown handling, and context grounding guidelines for Netra,
- * the Sreedhareeyam Ayurvedic assistant.
+ * System prompt builder and XML context formatter for Netra (Sreedhareeyam Ayurvedic Guide).
+ * Defines persona, multilingual rules, strict domain boundaries, grounded anchor references,
+ * and formatting instructions injected into Gemini chat requests.
  */
 
 import { getLanguageOption } from "@/lib/languages";
@@ -38,10 +35,11 @@ export const SREEDHAREEYAM_HERITAGE = {
 };
 
 /**
- * Builds the system prompt injected into Gemini.
- * Supports both pre-RAG general consultation (D9) and RAG context injection (D15–D17).
+ * Builds the system prompt injected into Gemini, optionally embedding retrieved
+ * `sreedhareeyam.com` excerpts and enforcing the active or auto-detected language.
  *
  * @param context Optional retrieved text chunks from the vector database.
+ * @param languageId Optional target language ID (`"auto"` for automatic detection).
  */
 export function buildSystemPrompt(context?: string, languageId?: string): string {
   const hasRetrievedContext = Boolean(
