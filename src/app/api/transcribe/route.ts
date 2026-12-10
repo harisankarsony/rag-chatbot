@@ -1,17 +1,30 @@
 import {
   ChatApiError,
   classifyChatError,
+  extractRetryAfterSeconds,
+  isAuthConfigError,
   isDailyQuotaError,
+  isRateLimitError,
 } from "@/lib/chat-errors";
-import { transcribeAudio } from "@/lib/gemini";
+import {
+  detectLanguageWithGemini,
+  normalizeTranscriptScript,
+  transcribeAudio,
+} from "@/lib/gemini";
+import { detectLanguageFromText } from "@/lib/language-detect";
 import { getLanguageOption } from "@/lib/languages";
 import {
   buildFeatureQuotaHeaders,
-  consumeFeatureQuota,
-  markFeatureRateLimited,
+  consumeTierQuota,
+  getConfiguredFeatureTiers,
+  getFeatureAvailability,
+  hasAnyConfiguredTier,
+  markTierRateLimited,
 } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB cap per recording
 
@@ -54,11 +67,14 @@ function normalizeAudioMimeType(rawType: string): string {
 
 export async function POST(request: Request) {
   try {
-    if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
-      throw new ChatApiError("GOOGLE_GENERATIVE_AI_API_KEY is not configured.", {
-        status: 503,
-        code: "SERVICE_UNCONFIGURED",
-      });
+    if (!hasAnyConfiguredTier("transcribe")) {
+      throw new ChatApiError(
+        "Voice transcription service is not configured (set GOOGLE_GENERATIVE_AI_API_KEY).",
+        {
+          status: 503,
+          code: "SERVICE_UNCONFIGURED",
+        },
+      );
     }
 
     let formData: FormData;
@@ -90,72 +106,154 @@ export async function POST(request: Request) {
     }
 
     const mimeType = normalizeAudioMimeType(audio.type);
-    const quota = consumeFeatureQuota("transcribe");
-
-    if (!quota.allowed) {
-      const waitNotice =
-        quota.reason === "rpd"
-          ? "Voice input is disabled for today due to high traffic. Please type your question."
-          : `Voice input is temporarily paused due to high traffic — available in ${quota.retryAfterSeconds}s.`;
-      return new Response(
-        JSON.stringify({
-          error: waitNotice,
-          code: "RATE_LIMITED",
-          reason: quota.reason,
-          retryAfterSeconds: quota.retryAfterSeconds,
-        }),
-        {
-          status: 429,
-          headers: {
-            "Content-Type": "application/json",
-            ...buildFeatureQuotaHeaders(quota),
-          },
-        },
-      );
-    }
-
     const rawLanguage = formData.get("language");
-    const langOption = getLanguageOption(
+    const hintOption = getLanguageOption(
       typeof rawLanguage === "string" ? rawLanguage : undefined,
     );
+    const fallbackHint = hintOption.id !== "auto" ? hintOption.id : "en";
 
     const arrayBuffer = await audio.arrayBuffer();
     const base64Audio = Buffer.from(arrayBuffer).toString("base64");
+    const configuredTiers = getConfiguredFeatureTiers("transcribe");
 
-    const transcript = await transcribeAudio(
-      base64Audio,
-      mimeType,
-      langOption.transcribeCode,
-    );
+    let lastError: unknown = null;
 
-    return new Response(JSON.stringify({ transcript }), {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        ...buildFeatureQuotaHeaders(quota),
+    for (const tierId of configuredTiers) {
+      const tierQuota = await consumeTierQuota(tierId, 1);
+      if (!tierQuota.allowed) continue;
+
+      try {
+        // Run Gemini 3.5 Transcribe without forcing the selected UI language so
+        // spoken input in any language is captured accurately and never mistranscribed.
+        let transcript = await transcribeAudio(base64Audio, mimeType);
+
+        const textDetected = transcript.trim()
+          ? detectLanguageFromText(transcript)
+          : null;
+
+        let detectedLanguage = fallbackHint;
+        if (textDetected) {
+          detectedLanguage = textDetected;
+        } else if (transcript.trim()) {
+          try {
+            detectedLanguage = await detectLanguageWithGemini(
+              transcript,
+              fallbackHint,
+            );
+          } catch (detectErr) {
+            console.warn("Gemini STT language detection skipped:", detectErr);
+            detectedLanguage = fallbackHint;
+          }
+        }
+
+        const targetOption = getLanguageOption(detectedLanguage);
+        if (
+          targetOption.id !== "auto" &&
+          targetOption.id !== "en" &&
+          targetOption.scriptPattern &&
+          transcript.trim() &&
+          !targetOption.scriptPattern.test(transcript) &&
+          textDetected === targetOption.id
+        ) {
+          try {
+            transcript = await normalizeTranscriptScript(
+              transcript,
+              targetOption.promptName,
+            );
+          } catch (normErr) {
+            console.warn(
+              `Transcript script normalization skipped (${targetOption.id}):`,
+              normErr,
+            );
+          }
+        }
+
+        const availability = await getFeatureAvailability("transcribe");
+        return new Response(
+          JSON.stringify({
+            transcript,
+            provider: tierQuota.label,
+            detectedLanguage,
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+              "X-Served-By-Provider": tierQuota.label,
+              "X-Detected-Language": detectedLanguage,
+              ...buildFeatureQuotaHeaders(availability),
+            },
+          },
+        );
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") {
+          throw err;
+        }
+        lastError = err;
+
+        if (isRateLimitError(err)) {
+          await markTierRateLimited(tierId, {
+            isDaily: isDailyQuotaError(err),
+            retryAfterSeconds: extractRetryAfterSeconds(err),
+          });
+          console.warn(`STT tier "${tierId}" hit rate limit.`);
+          continue;
+        }
+
+        if (isAuthConfigError(err)) {
+          await markTierRateLimited(tierId, { retryAfterSeconds: 300 });
+          console.warn(`STT tier "${tierId}" auth/config failed:`, err);
+          continue;
+        }
+
+        throw err;
+      }
+    }
+
+    if (lastError) {
+      throw lastError;
+    }
+
+    const availability = await getFeatureAvailability("transcribe");
+    const waitNotice =
+      availability.reason === "rpd"
+        ? "Voice input is disabled for today due to high traffic. Please type your question."
+        : `Voice input is temporarily paused due to high traffic — available in ${availability.retryAfterSeconds}s.`;
+
+    return new Response(
+      JSON.stringify({
+        error: waitNotice,
+        code: "RATE_LIMITED",
+        reason: availability.reason,
+        retryAfterSeconds: availability.retryAfterSeconds,
+      }),
+      {
+        status: 429,
+        headers: {
+          "Content-Type": "application/json",
+          ...buildFeatureQuotaHeaders(availability),
+        },
       },
-    });
+    );
   } catch (error: unknown) {
     const classified = classifyChatError(error);
     console.error(`API /api/transcribe error [${classified.code}]:`, error);
 
+    const availability = await getFeatureAvailability("transcribe");
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      ...buildFeatureQuotaHeaders(availability),
     };
-    let retryAfter = classified.retryAfterSeconds;
-    let reason: string | undefined;
-    if (classified.code === "RATE_LIMITED") {
-      const isDaily = isDailyQuotaError(error);
-      retryAfter = markFeatureRateLimited("transcribe", {
-        isDaily,
-        retryAfterSeconds: retryAfter,
-      });
-      reason = isDaily ? "rpd" : "upstream";
-      headers["Retry-After"] = String(retryAfter);
-      headers["X-Feature-Available"] = "0";
-      headers["X-Quota-Reason"] = reason;
-    }
+
+    const retryAfter =
+      classified.code === "RATE_LIMITED" && !availability.available
+        ? availability.retryAfterSeconds
+        : classified.retryAfterSeconds;
+    const reason =
+      classified.code === "RATE_LIMITED" && !availability.available
+        ? availability.reason ?? "upstream"
+        : undefined;
 
     return new Response(
       JSON.stringify({

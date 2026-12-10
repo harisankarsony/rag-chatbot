@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * without consuming any model quota.
  */
 export async function GET() {
-  const features = getAllFeatureAvailability();
+  const features = await getAllFeatureAvailability();
 
   return Response.json(
     {

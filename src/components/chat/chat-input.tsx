@@ -2,8 +2,11 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getUiStrings, type UiStrings } from "@/lib/i18n";
 import {
+  formatModelTooltip,
   formatQuotaDisabledMessage,
+  localizeErrorMessage,
   parseQuotaStatusFromResponse,
   type ClientFeatureAvailability,
 } from "@/lib/quota-client";
@@ -23,8 +26,8 @@ type VoiceStatus = "idle" | "recording" | "transcribing";
 
 const MAX_RECORDING_SECONDS = 45;
 const VAD_CALIBRATION_MS = 350;
-const VAD_BASE_THRESHOLD = 0.015;
-const VAD_SILENCE_MS = 1650;
+const VAD_BASE_THRESHOLD = 0.008;
+const VAD_SILENCE_MS = 1850;
 const VAD_NO_SPEECH_TIMEOUT_MS = 7500;
 
 const RECORDER_MIME_CANDIDATES = [
@@ -46,6 +49,10 @@ function getRecorderSupportSnapshot(): boolean {
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof MediaRecorder !== "undefined"
   );
+}
+
+function getSecureContextSnapshot(): boolean {
+  return typeof window === "undefined" || window.isSecureContext;
 }
 
 function pickSupportedAudioMimeType(): string {
@@ -76,18 +83,18 @@ function formatRecordingDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-function describeMicError(err: unknown): string {
+function describeMicError(err: unknown, ui: UiStrings): string {
   const name = err instanceof DOMException ? err.name : "";
   if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-    return "Microphone permission denied. Please allow microphone access in your browser settings.";
+    return ui.micPermDenied;
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-    return "No microphone was found on this device.";
+    return ui.micNotFound;
   }
   if (name === "NotReadableError" || name === "TrackStartError") {
-    return "Microphone is currently busy or unavailable.";
+    return ui.micBusy;
   }
-  return "Unable to start voice recording on this browser.";
+  return ui.micUnavailable;
 }
 
 interface PendingStopAction {
@@ -98,12 +105,14 @@ interface PendingStopAction {
 }
 
 interface ChatInputProps {
-  onSend: (message: string) => void;
+  onSend: (message: string, languageOverride?: string) => void;
   onStop?: () => void;
   isLoading?: boolean;
   value?: string;
   onChange?: (val: string) => void;
   language?: string;
+  ui?: UiStrings;
+  onDetectedLanguage?: (langId: string) => void;
   onVoiceError?: (message: string | null) => void;
   onBeforeVoiceOrSend?: () => void;
   onTranscribeQuotaUpdate?: (status: ClientFeatureAvailability) => void;
@@ -118,6 +127,8 @@ export default function ChatInput({
   value: controlledValue,
   onChange: controlledOnChange,
   language = "auto",
+  ui = getUiStrings(language),
+  onDetectedLanguage,
   onVoiceError,
   onBeforeVoiceOrSend,
   onTranscribeQuotaUpdate,
@@ -145,7 +156,12 @@ export default function ChatInput({
   const recorderSupported = useSyncExternalStore(
     subscribeNoop,
     getRecorderSupportSnapshot,
-    () => false,
+    () => true,
+  );
+  const secureContext = useSyncExternalStore(
+    subscribeNoop,
+    getSecureContextSnapshot,
+    () => true,
   );
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,6 +172,8 @@ export default function ChatInput({
   const onSendRef = useRef(onSend);
   const onVoiceErrorRef = useRef(onVoiceError);
   const onTranscribeQuotaUpdateRef = useRef(onTranscribeQuotaUpdate);
+  const onDetectedLanguageRef = useRef(onDetectedLanguage);
+  const uiRef = useRef(ui);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -196,15 +214,35 @@ export default function ChatInput({
     onTranscribeQuotaUpdateRef.current = onTranscribeQuotaUpdate;
   }, [onTranscribeQuotaUpdate]);
 
+  useEffect(() => {
+    onDetectedLanguageRef.current = onDetectedLanguage;
+  }, [onDetectedLanguage]);
+
+  useEffect(() => {
+    uiRef.current = ui;
+  }, [ui]);
+
   const chatDisabledHint = formatQuotaDisabledMessage(
-    "Chat",
+    ui.chatFeature,
     chatAvailability,
+    ui,
   );
   const rawTranscribeHint = formatQuotaDisabledMessage(
-    "Voice input",
+    ui.voiceInputFeature,
     transcribeAvailability,
+    ui,
   );
-  const micDisabledHint = rawTranscribeHint ?? chatDisabledHint;
+  const recorderUnavailableHint = !secureContext
+    ? ui.micHttpsHint
+    : !recorderSupported
+      ? ui.micUnsupportedHint
+      : null;
+  const micDisabledHint =
+    rawTranscribeHint ?? chatDisabledHint ?? recorderUnavailableHint;
+  const micModelTooltip =
+    !micDisabledHint && voiceStatus === "idle"
+      ? formatModelTooltip(transcribeAvailability, "Gemini 3.5 Transcribe", ui)
+      : null;
 
   const clearRecordingTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -308,22 +346,31 @@ export default function ChatInput({
 
         const data = (await res.json().catch(() => null)) as {
           transcript?: string;
+          detectedLanguage?: string;
           error?: string;
         } | null;
 
         if (!res.ok) {
           onVoiceErrorRef.current?.(
-            data?.error || "Voice transcription failed. Please try again.",
+            data?.error
+              ? localizeErrorMessage(data.error, uiRef.current)
+              : uiRef.current.voiceTranscriptionFailed,
           );
           return;
         }
 
         const transcript = data?.transcript?.trim() ?? "";
         if (!transcript) {
-          onVoiceErrorRef.current?.(
-            "No speech detected. Please speak clearly and try again.",
-          );
+          onVoiceErrorRef.current?.(uiRef.current.voiceNoSpeech);
           return;
+        }
+
+        const detected =
+          data?.detectedLanguage ||
+          res.headers.get("X-Detected-Language") ||
+          undefined;
+        if (detected && detected !== "auto") {
+          onDetectedLanguageRef.current?.(detected);
         }
 
         const existing = valueRef.current.trim();
@@ -332,7 +379,10 @@ export default function ChatInput({
         if (autoSend && !isLoadingRef.current) {
           onVoiceErrorRef.current?.(null);
           setValue("");
-          onSendRef.current(combined);
+          onSendRef.current(
+            combined,
+            detected && detected !== "auto" ? detected : undefined,
+          );
           return;
         }
 
@@ -348,9 +398,7 @@ export default function ChatInput({
         }
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") return;
-        onVoiceErrorRef.current?.(
-          "Could not transcribe audio. Please check your connection and retry.",
-        );
+        onVoiceErrorRef.current?.(uiRef.current.voiceConnectionRetry);
       } finally {
         if (transcribeAbortRef.current === controller) {
           transcribeAbortRef.current = null;
@@ -424,14 +472,26 @@ export default function ChatInput({
           const now = performance.now();
 
           if (now - startedAt < VAD_CALIBRATION_MS) {
-            ambientSum += rms;
-            ambientSamples += 1;
+            if (rms < 0.02) {
+              ambientSum += rms;
+              ambientSamples += 1;
+            }
+            if (rms >= 0.025) {
+              lastSpeechAt = now;
+              if (!hasSpokenRef.current) {
+                hasSpokenRef.current = true;
+              }
+              if (!wasSpeaking) {
+                wasSpeaking = true;
+                setSpeechDetected(true);
+              }
+            }
           } else {
             const baseline =
               ambientSamples > 0 ? ambientSum / ambientSamples : 0;
             const threshold = Math.min(
-              0.06,
-              Math.max(VAD_BASE_THRESHOLD, baseline * 2.15),
+              0.035,
+              Math.max(VAD_BASE_THRESHOLD, baseline * 1.9),
             );
 
             if (rms >= threshold) {
@@ -504,7 +564,27 @@ export default function ChatInput({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
+      } catch (constraintErr) {
+        if (
+          constraintErr instanceof DOMException &&
+          (constraintErr.name === "OverconstrainedError" ||
+            constraintErr.name === "NotFoundError")
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw constraintErr;
+        }
+      }
       mediaStreamRef.current = stream;
       audioChunksRef.current = [];
       hasSpokenRef.current = false;
@@ -515,9 +595,16 @@ export default function ChatInput({
       };
 
       const mimeType = pickSupportedAudioMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 64_000 });
+      } catch {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+      }
       mediaRecorderRef.current = recorder;
 
       recorder.ondataavailable = (event) => {
@@ -533,7 +620,7 @@ export default function ChatInput({
         audioChunksRef.current = [];
         setVoiceStatus("idle");
         setSpeechDetected(false);
-        onVoiceErrorRef.current?.("Recording failed. Please try again.");
+        onVoiceErrorRef.current?.(uiRef.current.voiceRecordingFailed);
       };
 
       recorder.onstop = () => {
@@ -560,9 +647,7 @@ export default function ChatInput({
 
         if (blob.size < 256) {
           setVoiceStatus("idle");
-          onVoiceErrorRef.current?.(
-            "Recorded audio was too short. Speak clearly or try again.",
-          );
+          onVoiceErrorRef.current?.(uiRef.current.voiceTooShort);
           return;
         }
 
@@ -595,7 +680,7 @@ export default function ChatInput({
       cleanupVadAndStream();
       setVoiceStatus("idle");
       setSpeechDetected(false);
-      onVoiceErrorRef.current?.(describeMicError(err));
+      onVoiceErrorRef.current?.(describeMicError(err, uiRef.current));
     }
   }, [
     cleanupVadAndStream,
@@ -696,10 +781,10 @@ export default function ChatInput({
           }}
           placeholder={
             voiceStatus === "recording"
-              ? "Listening... pause to auto-send or tap send"
+              ? ui.placeholderRecording
               : voiceStatus === "transcribing"
-                ? "Transcribing voice input..."
-                : "Ask Netra about eye care & treatments..."
+                ? ui.placeholderTranscribing
+                : ui.placeholderIdle
           }
           disabled={inputDisabled}
           className="flex-1 border-0 bg-transparent dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent px-1 py-1 text-base font-medium placeholder:font-normal shadow-none focus-visible:ring-0 placeholder:text-muted-foreground/70 caret-emerald-500 dark:caret-emerald-400"
@@ -747,21 +832,37 @@ export default function ChatInput({
               }
             }}
             className="size-8 lg:size-7 rounded-full border border-transparent text-muted-foreground hover:bg-emerald-500/20 hover:text-emerald-800 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/25 dark:hover:text-emerald-200 dark:hover:border-emerald-400/50 transition-all shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-            aria-label="Clear input"
-            title="Clear input"
+            aria-label={ui.clearInput}
+            title={ui.clearInput}
           >
             <X className="size-5 lg:size-4 stroke-[2.25]" aria-hidden="true" />
           </Button>
         </div>
-        {!isLoading && recorderSupported && (
+        {!isLoading && (
           <QuotaHint
-            hint={voiceStatus === "idle" ? micDisabledHint : null}
+            hint={
+              voiceStatus === "idle"
+                ? (micDisabledHint ?? micModelTooltip)
+                : null
+            }
+            tone={
+              micDisabledHint || transcribeAvailability?.usingFallback
+                ? "warning"
+                : "neutral"
+            }
             placement="top"
             align="end"
           >
             {({ tooltipId, showTouchHint }) => {
               const micBlocked =
                 voiceStatus === "idle" && Boolean(micDisabledHint);
+              const micOnBackup =
+                voiceStatus === "idle" &&
+                !micBlocked &&
+                Boolean(transcribeAvailability?.usingFallback);
+              const usesQuotaHint =
+                voiceStatus === "idle" &&
+                Boolean(micDisabledHint ?? micModelTooltip);
               return (
                 <Button
                   type="button"
@@ -770,7 +871,7 @@ export default function ChatInput({
                   onClick={() => handleMicClick(showTouchHint)}
                   disabled={voiceStatus === "transcribing"}
                   aria-disabled={micBlocked || undefined}
-                  aria-describedby={micBlocked ? tooltipId : undefined}
+                  aria-describedby={usesQuotaHint ? tooltipId : undefined}
                   aria-pressed={voiceStatus === "recording"}
                   className={cn(
                     "relative h-9 w-9 lg:h-8 lg:w-8 rounded-xl border transition-all shrink-0 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
@@ -782,21 +883,21 @@ export default function ChatInput({
                   )}
                   aria-label={
                     micBlocked
-                      ? "Voice input temporarily unavailable due to high traffic"
+                      ? ui.micBlockedAria
                       : voiceStatus === "recording"
-                        ? "Listening — tap to cancel voice input"
+                        ? ui.micRecordingAria
                         : voiceStatus === "transcribing"
-                          ? "Transcribing voice input"
-                          : "Start voice input"
+                          ? ui.micTranscribingAria
+                          : micModelTooltip
+                            ? `${ui.micStartAria} — ${micModelTooltip}`
+                            : ui.micStartAria
                   }
                   title={
-                    micBlocked
+                    usesQuotaHint
                       ? undefined
                       : voiceStatus === "recording"
-                        ? "Listening... auto-sends on pause (tap mic to cancel)"
-                        : voiceStatus === "transcribing"
-                          ? "Transcribing..."
-                          : "Voice input (auto-sends when you pause)"
+                        ? ui.micRecordingTitle
+                        : ui.micTranscribingTitle
                   }
                 >
                   {voiceStatus === "transcribing" ? (
@@ -804,12 +905,22 @@ export default function ChatInput({
                       className="h-4 w-4 animate-spin"
                       aria-hidden="true"
                     />
+                  ) : voiceStatus === "recording" ? (
+                    <X
+                      className="h-4 w-4 stroke-[2.25]"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <Mic className="h-4 w-4" aria-hidden="true" />
                   )}
-                  {micBlocked && (
+                  {(micBlocked || micOnBackup) && (
                     <span
-                      className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
+                      className={cn(
+                        "absolute -top-0.5 -right-0.5 size-2 rounded-full",
+                        micBlocked
+                          ? "bg-amber-500"
+                          : "bg-emerald-700 dark:bg-emerald-500",
+                      )}
                       aria-hidden="true"
                     />
                   )}
@@ -824,7 +935,8 @@ export default function ChatInput({
             size="icon"
             onClick={onStop}
             className="h-9 w-9 lg:h-8 lg:w-8 rounded-xl border border-red-800/40 bg-red-700 text-white hover:bg-red-800 hover:border-red-900/60 hover:text-white hover:shadow-md hover:shadow-red-950/20 dark:border-red-700/60 dark:bg-red-800 dark:text-white dark:hover:bg-red-600 dark:hover:border-red-500 dark:hover:text-white dark:hover:shadow-md dark:hover:shadow-red-950/50 transition-all shrink-0 cursor-pointer shadow-xs focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-            aria-label="Stop generating response"
+            aria-label={ui.stopGenerating}
+            title={ui.stopGenerating}
           >
             <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
           </Button>
@@ -852,17 +964,17 @@ export default function ChatInput({
                   )}
                   aria-label={
                     chatBlocked
-                      ? "Sending temporarily paused due to high traffic"
+                      ? ui.sendBlockedAria
                       : voiceStatus === "recording"
-                        ? "Send voice message now"
-                        : "Send message"
+                        ? ui.sendVoiceNow
+                        : ui.sendMessage
                   }
                   title={
                     chatBlocked
                       ? undefined
                       : voiceStatus === "recording"
-                        ? "Send voice message now"
-                        : "Send message"
+                        ? ui.sendVoiceNow
+                        : ui.sendMessage
                   }
                 >
                   <ArrowRight
@@ -882,7 +994,7 @@ export default function ChatInput({
         )}
       </form>
       <p className="mt-3 text-center text-xs text-muted-foreground/60 tracking-tight">
-        Developed by{" "}
+        {ui.developedBy}{" "}
         <a
           href="https://github.com/harisankarsony"
           target="_blank"

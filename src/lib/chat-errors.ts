@@ -44,7 +44,7 @@ function getNumericStatus(err: unknown): number | undefined {
   if (!err || typeof err !== "object") return undefined;
   const record = err as Record<string, unknown>;
 
-  for (const key of ["statusCode", "status"] as const) {
+  for (const key of ["statusCode", "status", "code"] as const) {
     if (typeof record[key] === "number" && Number.isFinite(record[key])) {
       return record[key];
     }
@@ -57,6 +57,16 @@ function getNumericStatus(err: unknown): number | undefined {
     }
   }
 
+  if (record.data && typeof record.data === "object") {
+    const nested = getNumericStatus(record.data);
+    if (nested !== undefined) return nested;
+  }
+
+  if (record.error && typeof record.error === "object") {
+    const nested = getNumericStatus(record.error);
+    if (nested !== undefined) return nested;
+  }
+
   if (record.cause) {
     return getNumericStatus(record.cause);
   }
@@ -66,9 +76,23 @@ function getNumericStatus(err: unknown): number | undefined {
 
 function getRawErrorText(err: unknown): string {
   if (err instanceof Error) {
-    const causeMsg =
-      err.cause instanceof Error ? ` ${err.cause.message}` : "";
-    return `${err.name} ${err.message}${causeMsg}`;
+    const extra: Record<string, unknown> = {};
+    const record = err as unknown as Record<string, unknown>;
+    for (const key of [
+      "code",
+      "status",
+      "statusCode",
+      "type",
+      "data",
+      "responseBody",
+    ] as const) {
+      if (record[key] !== undefined) {
+        extra[key] = record[key];
+      }
+    }
+    const extraText = Object.keys(extra).length > 0 ? ` ${getRawErrorText(extra)}` : "";
+    const causeMsg = err.cause ? ` ${getRawErrorText(err.cause)}` : "";
+    return `${err.name} ${err.message}${extraText}${causeMsg}`;
   }
   if (typeof err === "string") return err;
   try {
@@ -85,7 +109,7 @@ export function isAuthConfigError(err: unknown): boolean {
   const status = getNumericStatus(err);
   if (status === 401 || status === 403) return true;
   const text = getRawErrorText(err);
-  return /api_key_invalid|invalid api key|permission_denied|unauthorized|forbidden|is not set|must be set/i.test(
+  return /api_key_invalid|api key not valid|invalid api key|permission_denied|unauthorized|forbidden|is not set|must be set/i.test(
     text,
   );
 }
@@ -97,7 +121,7 @@ export function isRateLimitError(err: unknown): boolean {
   const status = getNumericStatus(err);
   if (status === 429) return true;
   const text = getRawErrorText(err);
-  return /\b429\b|resource_exhausted|quota exceeded|rate.?limit|too many requests/i.test(
+  return /\b429\b|resource_exhausted|quota.?exceeded|rate.?limit|too many requests|tokens per min|requests per min/i.test(
     text,
   );
 }
@@ -189,7 +213,7 @@ export function classifyChatError(err: unknown): ClassifiedChatError {
     status === 502 ||
     status === 503 ||
     status === 504 ||
-    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|fetch failed|apiconnectionerror|overloaded|service unavailable|\b503\b|\b504\b/i.test(
+    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|fetch failed|apiconnectionerror|overloaded|service unavailable|interrupted|premature|socket hang up|\b503\b|\b504\b/i.test(
       text,
     )
   ) {
@@ -197,7 +221,7 @@ export function classifyChatError(err: unknown): ClassifiedChatError {
       status: 503,
       code: "UPSTREAM_UNAVAILABLE",
       message:
-        "The AI service is temporarily busy or unreachable. Please try again in a moment.",
+        "The AI service connection was temporarily interrupted or busy. Please try again.",
     };
   }
 

@@ -19,6 +19,7 @@
     "@google/generative-ai": "^0.24.1",
     "@langchain/textsplitters": "^1.0.2",
     "@mendable/firecrawl-js": "^4.42.4",
+    "@upstash/redis": "^1.41.1",
     "@upstash/vector": "^1.2.3",
     "ai": "^7.0.127",
     "class-variance-authority": "^0.7.1",

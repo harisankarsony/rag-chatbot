@@ -1,4 +1,5 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { getUiStrings, type UiStrings } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ChatMessage } from "@/types";
 import { ArrowUp, ArrowUpRight, Bot } from "lucide-react";
@@ -8,52 +9,29 @@ import MessageBubble, { type TtsPlaybackStatus } from "./message-bubble";
 interface MessageListProps {
   messages: ChatMessage[];
   isLoading?: boolean;
+  interruptedMessageId?: string | null;
   onSelectPrompt?: (prompt: string) => void;
   activeTtsMessageId?: string | null;
   ttsStatus?: TtsPlaybackStatus;
   ttsDisabledHint?: string | null;
+  ttsTooltip?: string | null;
+  ttsUsingFallback?: boolean;
   onToggleSpeak?: (messageId: string, content: string) => void;
+  ui?: UiStrings;
 }
-
-const SUGGESTED_PROMPTS = [
-  {
-    icon: "👁️",
-    title: "Ayurvedic Eye Care",
-    description: "Netra Tarpana & ocular treatments",
-    prompt:
-      "What specialized Ayurvedic eye treatments does Sreedhareeyam offer for vision care and eye strain?",
-  },
-  {
-    icon: "🌿",
-    title: "Sunetra Herbal Eye Drops",
-    description: "Botanical formulation for daily clarity",
-    prompt:
-      "What are the ingredients and benefits of Sreedhareeyam Sunetra herbal eye drops?",
-  },
-  {
-    icon: "🏥",
-    title: "Hospital & Heritage",
-    description: "Koothattukulam & Nelliakkattu Mana",
-    prompt:
-      "Tell me about Sreedhareeyam Ayurvedic Eye Hospital's background, location in Kerala, and ancestral heritage.",
-  },
-  {
-    icon: "🩺",
-    title: "Chronic Eye Conditions",
-    description: "Diabetic retinopathy & glaucoma care",
-    prompt:
-      "How does Sreedhareeyam manage conditions like diabetic retinopathy, glaucoma, and macular degeneration?",
-  },
-];
 
 export default function MessageList({
   messages,
   isLoading = false,
+  interruptedMessageId = null,
   onSelectPrompt,
   activeTtsMessageId,
   ttsStatus = "idle",
   ttsDisabledHint = null,
+  ttsTooltip = null,
+  ttsUsingFallback = false,
   onToggleSpeak,
+  ui = getUiStrings("en"),
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -186,11 +164,20 @@ export default function MessageList({
             </div>
 
             <h2 className="text-xl sm:text-2xl lg:text-3xl font-semibold tracking-tight text-foreground mb-1.5">
-              Meet Netra
+              {ui.heroTitle.includes("Netra") ? (
+                <>
+                  {ui.heroTitle.split("Netra")[0]}
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    Netra
+                  </span>
+                  {ui.heroTitle.split("Netra").slice(1).join("Netra")}
+                </>
+              ) : (
+                ui.heroTitle
+              )}
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground mb-2 leading-relaxed max-w-xl">
-              Your Ayurvedic Netra Chikitsa (eye care) guide for treatments,
-              products, and hospital heritage from{" "}
+              {ui.heroSubtitleBefore}{" "}
               <a
                 href="https://www.sreedhareeyam.com"
                 target="_blank"
@@ -203,16 +190,13 @@ export default function MessageList({
             </p>
             <div className="inline-flex text-center align-middle items-center gap-2 rounded-full bg-muted/80 dark:bg-amber-500/[0.08] border border-amber-500/40 dark:border-amber-500/35 px-3 py-1 text-[0.7rem] sm:text-xs text-muted-foreground dark:text-amber-200/85 mb-3.5 sm:mb-4 max-w-full select-none">
               <span className="leading-snug text-center select-none">
-                <p>
-                  Independent RAG learning project · Not officially affiliated
-                  with Sreedhareeyam
-                </p>
+                <p>{ui.heroDisclaimer}</p>
               </span>
             </div>
 
             {/* Interactive Suggestion Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 w-full sm:w-fit max-w-2xl">
-              {SUGGESTED_PROMPTS?.map((item, idx) => (
+              {ui.suggestedPrompts.map((item, idx) => (
                 <button
                   key={idx}
                   type="button"
@@ -247,9 +231,13 @@ export default function MessageList({
                   key={msg?.id}
                   message={msg}
                   isStreaming={isStreaming}
+                  wasInterrupted={msg.id === interruptedMessageId}
                   ttsStatus={msgTtsStatus}
                   ttsDisabledHint={ttsDisabledHint}
+                  ttsTooltip={ttsTooltip}
+                  ttsUsingFallback={ttsUsingFallback}
                   onToggleSpeak={onToggleSpeak}
+                  ui={ui}
                 />
               );
             })}
@@ -290,8 +278,8 @@ export default function MessageList({
           type="button"
           onClick={scrollToTop}
           className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center h-9 w-9 rounded-full bg-card/95 dark:bg-[#1a2428]/95 backdrop-blur-md border border-emerald-500/35 dark:border-emerald-400/35 text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 hover:border-emerald-500/60 dark:hover:border-emerald-400/60 shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer animate-message-appear select-none hover:scale-105 active:scale-95 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500"
-          aria-label="Scroll to top"
-          title="Scroll to top"
+          aria-label={ui.scrollToTop}
+          title={ui.scrollToTop}
         >
           <ArrowUp className="h-4 w-4 stroke-[2.25]" />
         </button>

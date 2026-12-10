@@ -7,10 +7,14 @@ import {
   ChatApiError,
   classifyChatError,
   extractRetryAfterSeconds,
+  isAuthConfigError,
   isDailyQuotaError,
   isRateLimitError,
 } from "@/lib/chat-errors";
 import { buildSystemPrompt } from "@/lib/prompts";
+import { detectLanguageWithGemini } from "@/lib/gemini";
+import { detectLanguageFromText } from "@/lib/language-detect";
+import { getLanguageOption } from "@/lib/languages";
 import { retrieveRelevantContext } from "@/lib/rag";
 import {
   buildFeatureQuotaHeaders,
@@ -29,6 +33,8 @@ import {
 
 // Opt out of Next.js static caching — this route streams dynamic content.
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_USER_MESSAGE_CHARS = 4_000;
@@ -87,10 +93,16 @@ function normalizeAndValidateMessages(rawBody: unknown): UIMessage[] {
     })
     .filter((entry) => entry.text.length > 0);
 
-  // Sliding window: keep recent turns starting on a user message
+  // Sliding window: keep recent turns starting on a user message, and drop any
+  // unanswered trailing user turns left before the latest prompt (e.g. cancelled queries).
   const recent = sanitized.slice(-MAX_HISTORY_MESSAGES);
   const firstUserIdx = recent.findIndex((entry) => entry.msg.role === "user");
-  const trimmed = firstUserIdx !== -1 ? recent.slice(firstUserIdx) : [];
+  const windowEntries = firstUserIdx !== -1 ? recent.slice(firstUserIdx) : [];
+  const trimmed = windowEntries.filter((entry, idx) => {
+    if (entry.msg.role !== "user") return true;
+    const nextEntry = windowEntries[idx + 1];
+    return !nextEntry || nextEntry.msg.role === "assistant";
+  });
 
   const lastEntry = trimmed[trimmed.length - 1];
   if (!lastEntry || lastEntry.msg.role !== "user") {
@@ -140,7 +152,7 @@ export async function POST(request: Request) {
     const preferredLanguage =
       typeof rawLanguage === "string" ? rawLanguage.trim() : undefined;
 
-    const quota = consumeFeatureQuota("chat");
+    const quota = await consumeFeatureQuota("chat");
 
     if (!quota.allowed) {
       const waitNotice =
@@ -164,28 +176,328 @@ export async function POST(request: Request) {
       );
     }
 
+    const requestedOption = getLanguageOption(preferredLanguage);
+    const fallbackLanguage =
+      requestedOption.id !== "auto" ? requestedOption.id : "en";
+    let resolvedLanguage = fallbackLanguage;
+    const latestUserText = extractIncomingText(
+      normalizedMessages[normalizedMessages.length - 1] ?? {},
+    );
+
+    if (latestUserText) {
+      const heuristicLang = detectLanguageFromText(latestUserText);
+      if (heuristicLang) {
+        resolvedLanguage = heuristicLang;
+      } else {
+        try {
+          resolvedLanguage = await detectLanguageWithGemini(
+            latestUserText,
+            fallbackLanguage,
+          );
+        } catch (detectErr) {
+          console.warn(
+            `Chat language detection fallback to ${fallbackLanguage}:`,
+            detectErr,
+          );
+          resolvedLanguage = fallbackLanguage;
+        }
+      }
+    }
+
     const [{ context, sources }, modelMessages] = await Promise.all([
-      retrieveRelevantContext(normalizedMessages, preferredLanguage),
+      retrieveRelevantContext(normalizedMessages, resolvedLanguage),
       convertToModelMessages(normalizedMessages),
     ]);
 
-    const result = streamText({
-      model: google(process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite"),
-      system: buildSystemPrompt(context, preferredLanguage),
-      messages: modelMessages,
-      abortSignal: request.signal,
-    });
+    const chatModelId =
+      process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+    const fallbackChatModelId =
+      chatModelId === "gemini-flash-lite-latest"
+        ? "gemini-3.1-flash-lite"
+        : "gemini-flash-lite-latest";
+
+    const FIRST_TOKEN_FAILOVER_MS = 10_000;
+    const CHUNK_IDLE_TIMEOUT_MS = 18_000;
+
+    const createChatStream = (
+      useFallback = false,
+      signal: AbortSignal = request.signal,
+    ) =>
+      streamText({
+        model: useFallback
+          ? google(fallbackChatModelId)
+          : google.interactions(chatModelId),
+        system: buildSystemPrompt(context, resolvedLanguage),
+        messages: modelMessages,
+        abortSignal: signal,
+        maxRetries: 0,
+        ...(!useFallback
+          ? {
+              providerOptions: {
+                google: {
+                  store: false,
+                  thinkingLevel: "minimal",
+                },
+              },
+            }
+          : {}),
+      });
 
     const handleStreamError = (err: unknown) => {
       console.error("Stream generation error:", err);
       if (isRateLimitError(err)) {
-        markFeatureRateLimited("chat", {
+        void markFeatureRateLimited("chat", {
           isDaily: isDailyQuotaError(err),
           retryAfterSeconds: extractRetryAfterSeconds(err),
+        }).catch((rateErr) => {
+          console.warn("Failed to record chat rate limit:", rateErr);
         });
       }
       return classifyChatError(err).message;
     };
+
+    const primaryAbort = new AbortController();
+    const abortPrimaryOnClientCancel = () => primaryAbort.abort();
+    request.signal.addEventListener("abort", abortPrimaryOnClientCancel, {
+      once: true,
+    });
+
+    const primaryResult = createChatStream(false, primaryAbort.signal);
+    let emittedText = false;
+
+    const readPartWithTimeout = async <T,>(
+      promise: Promise<T>,
+      timeoutMs: number,
+      label: string,
+    ): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () =>
+                reject(
+                  new ChatApiError(`${label} timed out after ${timeoutMs}ms`, {
+                    status: 503,
+                    code: "UPSTREAM_UNAVAILABLE",
+                  }),
+                ),
+              timeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
+
+    const guardedResultStream = new ReadableStream({
+      async start(controller) {
+        let terminalErrorEmitted = false;
+
+        const emitRateLimitStreamError = async (err: unknown) => {
+          if (terminalErrorEmitted) return;
+          terminalErrorEmitted = true;
+          const isDaily = isDailyQuotaError(err);
+          const retryAfterSeconds = await markFeatureRateLimited("chat", {
+            isDaily,
+            retryAfterSeconds: extractRetryAfterSeconds(err),
+          }).catch(() => extractRetryAfterSeconds(err) ?? 30);
+
+          const message = isDaily
+            ? "Daily quota reached due to high traffic — please check back after the daily reset."
+            : `Rate limit reached due to high traffic — please wait ${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"} and try again.`;
+          controller.enqueue({
+            type: "error",
+            error: new ChatApiError(message, {
+              status: 429,
+              code: "RATE_LIMITED",
+              retryAfterSeconds,
+            }),
+          });
+        };
+
+        const emitClassifiedStreamError = async (err: unknown) => {
+          if (terminalErrorEmitted) return;
+          if (isRateLimitError(err)) {
+            await emitRateLimitStreamError(err);
+            return;
+          }
+          terminalErrorEmitted = true;
+          if (isAuthConfigError(err)) {
+            const classified = classifyChatError(err);
+            controller.enqueue({
+              type: "error",
+              error: new ChatApiError(classified.message, {
+                status: classified.status,
+                code: classified.code,
+              }),
+            });
+            return;
+          }
+          controller.enqueue({
+            type: "error",
+            error: new ChatApiError(
+              "The AI response connection was interrupted before finishing. Please retry.",
+              { status: 503, code: "UPSTREAM_UNAVAILABLE" },
+            ),
+          });
+        };
+
+        const pipeFrom = async (
+          stream: typeof primaryResult.stream,
+          allowFallback: boolean,
+        ) => {
+          const reader = stream.getReader();
+          try {
+            while (true) {
+              const timeoutMs =
+                allowFallback && !emittedText
+                  ? FIRST_TOKEN_FAILOVER_MS
+                  : CHUNK_IDLE_TIMEOUT_MS;
+              let readOutcome: ReadableStreamReadResult<
+                typeof primaryResult.stream extends ReadableStream<infer U>
+                  ? U
+                  : never
+              >;
+              try {
+                readOutcome = await readPartWithTimeout(
+                  reader.read(),
+                  timeoutMs,
+                  `Chat model (${allowFallback ? chatModelId : fallbackChatModelId})`,
+                );
+              } catch (readErr) {
+                if (allowFallback && !emittedText && !request.signal.aborted) {
+                  console.warn(
+                    `Primary chat model "${chatModelId}" stalled/failed before first token; failing over to "${fallbackChatModelId}":`,
+                    readErr,
+                  );
+                  primaryAbort.abort();
+                  await reader.cancel().catch(() => {});
+                  await pipeFrom(createChatStream(true).stream, false);
+                  return;
+                }
+                console.warn(
+                  `Chat stream (${allowFallback ? chatModelId : fallbackChatModelId}) read error:`,
+                  readErr,
+                );
+                await emitClassifiedStreamError(readErr);
+                return;
+              }
+
+              const { done, value: part } = readOutcome;
+              if (done) break;
+
+              if (part.type === "text-delta" && part.text) {
+                emittedText = true;
+              }
+
+              if (part.type === "error") {
+                if (
+                  allowFallback &&
+                  !emittedText &&
+                  !request.signal.aborted &&
+                  !isRateLimitError(part.error)
+                ) {
+                  console.warn(
+                    `Primary chat model "${chatModelId}" failed before first token; failing over to "${fallbackChatModelId}":`,
+                    part.error,
+                  );
+                  primaryAbort.abort();
+                  await reader.cancel().catch(() => {});
+                  await pipeFrom(createChatStream(true).stream, false);
+                  return;
+                }
+
+                console.warn(
+                  `Chat stream (${allowFallback ? chatModelId : fallbackChatModelId}) stream error:`,
+                  part.error,
+                );
+                await emitClassifiedStreamError(part.error);
+                await reader.cancel().catch(() => {});
+                return;
+              }
+
+              if (part.type === "finish") {
+                if (terminalErrorEmitted) {
+                  return;
+                }
+                const unified = part.finishReason;
+                if (
+                  unified === "other" ||
+                  unified === "error" ||
+                  unified === "content-filter"
+                ) {
+                  if (
+                    allowFallback &&
+                    !emittedText &&
+                    !request.signal.aborted &&
+                    unified !== "content-filter"
+                  ) {
+                    console.warn(
+                      `Primary chat model "${chatModelId}" ended with "${unified}" before first token; failing over to "${fallbackChatModelId}".`,
+                    );
+                    primaryAbort.abort();
+                    await reader.cancel().catch(() => {});
+                    await pipeFrom(createChatStream(true).stream, false);
+                    return;
+                  }
+
+                  console.warn(
+                    `Chat stream (${allowFallback ? chatModelId : fallbackChatModelId}) finished with reason "${unified}" (emittedText=${emittedText}).`,
+                  );
+                  terminalErrorEmitted = true;
+                  controller.enqueue({
+                    type: "error",
+                    error: new ChatApiError(
+                      unified === "content-filter"
+                        ? "Response stopped early by safety filters. Please try rephrasing your question."
+                        : "The AI response connection was interrupted before finishing. Please retry.",
+                      {
+                        status: unified === "content-filter" ? 400 : 503,
+                        code:
+                          unified === "content-filter"
+                            ? "BAD_REQUEST"
+                            : "UPSTREAM_UNAVAILABLE",
+                      },
+                    ),
+                  });
+                  return;
+                }
+
+                if (unified === "length") {
+                  const noteId = `length-note-${Date.now()}`;
+                  controller.enqueue({ type: "text-start", id: noteId });
+                  controller.enqueue({
+                    type: "text-delta",
+                    id: noteId,
+                    text: "\n\n*(Response reached its length limit — let me know if you'd like me to continue.)*",
+                  });
+                  controller.enqueue({ type: "text-end", id: noteId });
+                }
+              }
+
+              controller.enqueue(part);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+        };
+
+        try {
+          await pipeFrom(primaryResult.stream, true);
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+        } finally {
+          request.signal.removeEventListener(
+            "abort",
+            abortPrimaryOnClientCancel,
+          );
+        }
+      },
+    });
 
     const stream = createUIMessageStream({
       execute: ({ writer }) => {
@@ -204,7 +516,7 @@ export async function POST(request: Request) {
 
         writer.merge(
           toUIMessageStream({
-            stream: result.stream,
+            stream: guardedResultStream,
             sendStart: false,
             onError: handleStreamError,
           }),
@@ -215,7 +527,12 @@ export async function POST(request: Request) {
 
     return createUIMessageStreamResponse({
       stream,
-      headers: buildFeatureQuotaHeaders(quota),
+      headers: {
+        ...(resolvedLanguage && resolvedLanguage !== "auto"
+          ? { "X-Detected-Language": resolvedLanguage }
+          : {}),
+        ...buildFeatureQuotaHeaders(quota),
+      },
     });
   } catch (error: unknown) {
     const classified = classifyChatError(error);
@@ -227,7 +544,7 @@ export async function POST(request: Request) {
     let retryAfter = classified.retryAfterSeconds;
     if (classified.code === "RATE_LIMITED") {
       const isDaily = isDailyQuotaError(error);
-      retryAfter = markFeatureRateLimited("chat", {
+      retryAfter = await markFeatureRateLimited("chat", {
         isDaily,
         retryAfterSeconds: retryAfter,
       });

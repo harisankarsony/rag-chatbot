@@ -10,6 +10,8 @@ export interface LanguageOption {
   promptName: string;
   /** BCP-47 hint passed to gemini-3.5-transcribe when supported; omitted for auto-detect. */
   transcribeCode?: string;
+  /** Unicode character pattern used to verify native script output on explicit non-Latin selections. */
+  scriptPattern?: RegExp;
 }
 
 export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
@@ -32,6 +34,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "മലയാളം",
     promptName: "Malayalam",
     transcribeCode: "ml-IN",
+    scriptPattern: /[\u0D00-\u0D7F]/,
   },
   {
     id: "hi",
@@ -39,13 +42,14 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "हिन्दी",
     promptName: "Hindi",
     transcribeCode: "hi-IN",
+    scriptPattern: /[\u0900-\u097F]/,
   },
   {
     id: "ta",
     label: "Tamil",
     nativeLabel: "தமிழ்",
     promptName: "Tamil",
-    // Auto-detected by gemini-3.5-transcribe when omitted
+    scriptPattern: /[\u0B80-\u0BFF]/,
   },
   {
     id: "kn",
@@ -53,6 +57,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "ಕನ್ನಡ",
     promptName: "Kannada",
     transcribeCode: "kn-IN",
+    scriptPattern: /[\u0C80-\u0CFF]/,
   },
   {
     id: "te",
@@ -60,6 +65,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "తెలుగు",
     promptName: "Telugu",
     transcribeCode: "te-IN",
+    scriptPattern: /[\u0C00-\u0C7F]/,
   },
   {
     id: "mr",
@@ -67,6 +73,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "मराठी",
     promptName: "Marathi",
     transcribeCode: "mr-IN",
+    scriptPattern: /[\u0900-\u097F]/,
   },
   {
     id: "bn",
@@ -74,6 +81,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "বাংলা",
     promptName: "Bengali",
     transcribeCode: "bn-IN",
+    scriptPattern: /[\u0980-\u09FF]/,
   },
   {
     id: "gu",
@@ -81,6 +89,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "ગુજરાતી",
     promptName: "Gujarati",
     transcribeCode: "gu-IN",
+    scriptPattern: /[\u0A80-\u0AFF]/,
   },
   {
     id: "ar",
@@ -88,6 +97,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
     nativeLabel: "العربية",
     promptName: "Arabic",
     transcribeCode: "ar-EG",
+    scriptPattern: /[\u0600-\u06FF]/,
   },
   {
     id: "es",

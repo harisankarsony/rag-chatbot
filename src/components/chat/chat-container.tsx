@@ -2,6 +2,8 @@
 
 "use client";
 
+import { getUiStrings, type UiStrings } from "@/lib/i18n";
+import { detectLanguageFromText } from "@/lib/language-detect";
 import { DEFAULT_LANGUAGE_ID, SUPPORTED_LANGUAGES } from "@/lib/languages";
 import {
   playStreamingPcmResponse,
@@ -9,7 +11,9 @@ import {
 } from "@/lib/pcm-player";
 import {
   DEFAULT_FEATURE_STATUS_MAP,
+  formatModelTooltip,
   formatQuotaDisabledMessage,
+  localizeErrorMessage,
   parseQuotaStatusFromResponse,
   type ClientFeatureAvailability,
   type ClientFeatureStatusMap,
@@ -17,7 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ChatMessage, Source } from "@/types";
 import { useChat } from "@ai-sdk/react";
-import type { UIMessage } from "ai";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import {
   AlertCircle,
   ArrowLeft,
@@ -109,6 +113,44 @@ function getLanguagePreferenceSnapshot(): string {
   return readPreference(LANGUAGE_STORAGE_KEY, isSupportedLanguageId);
 }
 
+function persistDetectedLanguage(detectedLang: string): boolean {
+  const normalized = detectedLang.trim().toLowerCase();
+  if (!isSupportedLanguageId(normalized) || normalized === "auto") return false;
+  if (getLanguagePreferenceSnapshot() !== normalized) {
+    writePreference(LANGUAGE_STORAGE_KEY, normalized);
+  }
+  return true;
+}
+
+function removeCancelledTurnMessages(
+  prev: UIMessage[],
+  userMsgId: string | null,
+  abortedAssistantId?: string,
+): UIMessage[] {
+  let next = prev;
+  if (userMsgId) {
+    const userIdx = next.findIndex((m) => m.id === userMsgId);
+    if (userIdx !== -1) {
+      next = next.slice(0, userIdx);
+    }
+  } else if (abortedAssistantId) {
+    const assistantIdx = next.findIndex((m) => m.id === abortedAssistantId);
+    if (assistantIdx !== -1) {
+      const hasPrecedingUser = next[assistantIdx - 1]?.role === "user";
+      next = next.slice(
+        0,
+        hasPrecedingUser ? assistantIdx - 1 : assistantIdx,
+      );
+    }
+  }
+
+  let end = next.length;
+  while (end > 0 && next[end - 1]?.role === "user") {
+    end -= 1;
+  }
+  return end === next.length ? next : next.slice(0, end);
+}
+
 function getSoundPreferenceSnapshot(): string {
   return readPreference(
     SOUND_STORAGE_KEY,
@@ -153,31 +195,30 @@ function getUIMessageSources(msg: UIMessage): Source[] {
   return sources;
 }
 
-function formatClientErrorMessage(err: Error): string {
+function formatClientErrorMessage(err: Error, ui: UiStrings): string {
   const raw = err.message?.trim();
-  if (!raw) return "An error occurred. Please retry.";
+  if (!raw) return ui.genericError;
 
   if (raw.startsWith("{")) {
     try {
       const parsed = JSON.parse(raw) as { error?: unknown };
       if (typeof parsed.error === "string" && parsed.error.trim()) {
-        return parsed.error.trim();
+        return localizeErrorMessage(parsed.error, ui);
       }
     } catch {
       // Fall through to plain-text handling
     }
   }
 
-  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
-    return "Network connection lost. Please check your internet connection and retry.";
-  }
-
-  return raw;
+  return localizeErrorMessage(raw, ui);
 }
 
 export default function ChatContainer() {
   const [inputText, setInputText] = useState("");
   const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
+  const [interruptedMessageId, setInterruptedMessageId] = useState<
+    string | null
+  >(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [activeTtsMessageId, setActiveTtsMessageId] = useState<string | null>(
     null,
@@ -188,6 +229,9 @@ export default function ChatContainer() {
   );
 
   const lastPromptRef = useRef("");
+  const activeTurnUserIdRef = useRef<string | null>(null);
+  const isCancellingRef = useRef(false);
+  const rawMessagesRef = useRef<UIMessage[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pcmAudioCtxRef = useRef<AudioContext | null>(null);
   const pcmSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
@@ -208,10 +252,14 @@ export default function ChatContainer() {
       () => "1",
     ) === "1";
 
+  const ui = useMemo(() => getUiStrings(language), [language]);
+  const isRtl = language === "ar";
+
   const languageRef = useRef(language);
   const autoSoundRef = useRef(autoSound);
   const ttsStatusRef = useRef(ttsStatus);
   const featureStatusRef = useRef(featureStatus);
+  const uiRef = useRef(ui);
 
   useEffect(() => {
     languageRef.current = language;
@@ -228,6 +276,22 @@ export default function ChatContainer() {
   useEffect(() => {
     featureStatusRef.current = featureStatus;
   }, [featureStatus]);
+
+  useEffect(() => {
+    uiRef.current = ui;
+  }, [ui]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = language === "auto" ? "en" : language;
+    document.documentElement.dir = isRtl ? "rtl" : "ltr";
+  }, [language, isRtl]);
+
+  const applyDetectedLanguage = useCallback((detectedLang: string) => {
+    if (!persistDetectedLanguage(detectedLang)) return;
+    const normalized = detectedLang.trim().toLowerCase();
+    languageRef.current = normalized;
+  }, []);
 
   const refreshFeatureLimits = useCallback(async () => {
     try {
@@ -333,6 +397,11 @@ export default function ChatContainer() {
       });
   }, []);
 
+  const handleBeforeVoiceOrSend = useCallback(() => {
+    stopTtsPlayback();
+    unlockAudioElement();
+  }, [stopTtsPlayback, unlockAudioElement]);
+
   const startTtsPlayback = useCallback(
     async (
       messageId: string,
@@ -377,7 +446,10 @@ export default function ChatContainer() {
           });
       }
 
-      const currentLang = languageRef.current || DEFAULT_LANGUAGE_ID;
+      const currentLang =
+        getLanguagePreferenceSnapshot() ||
+        languageRef.current ||
+        DEFAULT_LANGUAGE_ID;
       const cacheKey = `${messageId}:${currentLang}:${content.length}`;
       let objectUrl = ttsCacheRef.current.get(cacheKey);
 
@@ -408,9 +480,7 @@ export default function ChatContainer() {
               error?: string;
             } | null;
             if (!isAuto && res.status !== 429) {
-              setVoiceError(
-                errJson?.error || "Could not generate speech for this message.",
-              );
+              setVoiceError(errJson?.error || uiRef.current.ttsPlayError);
             }
             setActiveTtsMessageId(null);
             setTtsStatus("idle");
@@ -472,6 +542,8 @@ export default function ChatContainer() {
 
         audio.pause();
         audio.muted = false;
+        audio.defaultPlaybackRate = 1;
+        audio.playbackRate = 1;
         audio.currentTime = 0;
         audio.src = objectUrl;
         audio.onended = () => {
@@ -485,7 +557,7 @@ export default function ChatContainer() {
             setActiveTtsMessageId(null);
             setTtsStatus("idle");
             if (!isAuto) {
-              setVoiceError("Audio playback failed on this device.");
+              setVoiceError(uiRef.current.ttsDeviceError);
             }
           }
         };
@@ -505,9 +577,7 @@ export default function ChatContainer() {
             return;
           }
           if (!isAuto) {
-            setVoiceError(
-              "Unable to play audio. Check your connection or tap Listen again.",
-            );
+            setVoiceError(uiRef.current.ttsRetryNotice);
           }
         }
       } finally {
@@ -519,6 +589,26 @@ export default function ChatContainer() {
     [stopTtsPlayback],
   );
 
+  const chatTransport = useMemo(
+    () =>
+      new DefaultChatTransport({
+        api: "/api/chat",
+        fetch: async (input, init) => {
+          const res = await window.fetch(input, init);
+          const serverDetected = res.headers.get("X-Detected-Language");
+          if (serverDetected) {
+            persistDetectedLanguage(serverDetected);
+          }
+          const chatQuota = parseQuotaStatusFromResponse(res);
+          if (chatQuota) {
+            setFeatureStatus((prev) => ({ ...prev, chat: chatQuota }));
+          }
+          return res;
+        },
+      }),
+    [],
+  );
+
   const {
     messages: rawMessages,
     sendMessage,
@@ -528,12 +618,28 @@ export default function ChatContainer() {
     error,
     clearError,
   } = useChat({
+    transport: chatTransport,
     onFinish: ({ message, isAbort, isDisconnect, isError }) => {
       lastPromptRef.current = "";
       void refreshFeatureLimits();
 
+      if (isAbort || isCancellingRef.current) {
+        isCancellingRef.current = false;
+        const cancelledUserId = activeTurnUserIdRef.current;
+        activeTurnUserIdRef.current = null;
+        setInterruptedMessageId(null);
+        setFailedPrompt(null);
+        setRawMessages((prev) =>
+          removeCancelledTurnMessages(prev, cancelledUserId, message?.id),
+        );
+        return;
+      }
+
+      if (!isError && !isDisconnect) {
+        activeTurnUserIdRef.current = null;
+      }
+
       if (
-        !isAbort &&
         !isDisconnect &&
         !isError &&
         message?.role === "assistant" &&
@@ -541,6 +647,7 @@ export default function ChatContainer() {
         featureStatusRef.current.tts.available &&
         !autoSpokenIdsRef.current.has(message.id)
       ) {
+        setInterruptedMessageId(null);
         const replyText = getUIMessageText(message).trim();
         if (replyText) {
           autoSpokenIdsRef.current.add(message.id);
@@ -549,8 +656,31 @@ export default function ChatContainer() {
       }
     },
     onError: (err) => {
+      if (isCancellingRef.current) {
+        isCancellingRef.current = false;
+        const cancelledUserId = activeTurnUserIdRef.current;
+        activeTurnUserIdRef.current = null;
+        lastPromptRef.current = "";
+        setFailedPrompt(null);
+        setInterruptedMessageId(null);
+        clearError();
+        setRawMessages((prev) =>
+          removeCancelledTurnMessages(prev, cancelledUserId),
+        );
+        return;
+      }
+
       console.error("Chat streaming error:", err);
       void refreshFeatureLimits();
+
+      const latestTail =
+        rawMessagesRef.current[rawMessagesRef.current.length - 1];
+      if (latestTail?.role === "assistant" && getUIMessageText(latestTail)) {
+        setInterruptedMessageId(latestTail.id);
+      } else {
+        setInterruptedMessageId(null);
+        activeTurnUserIdRef.current = null;
+      }
 
       // Roll back only an incomplete failed turn once (preserving prior turns
       // and any partial assistant response that already started streaming).
@@ -575,6 +705,9 @@ export default function ChatContainer() {
   });
 
   const isLoading = status === "submitted" || status === "streaming";
+  useEffect(() => {
+    rawMessagesRef.current = rawMessages;
+  }, [rawMessages]);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const chatPushedRef = useRef(false);
   const hasConversationRef = useRef(false);
@@ -608,13 +741,17 @@ export default function ChatContainer() {
   }, [hasConversation]);
 
   const resetConversationState = useCallback(() => {
+    isCancellingRef.current = true;
+    activeTurnUserIdRef.current = null;
     stop();
+    isCancellingRef.current = false;
     stopTtsPlayback();
     revokeTtsCache();
     autoSpokenIdsRef.current.clear();
     setRawMessages([]);
     clearError();
     setFailedPrompt(null);
+    setInterruptedMessageId(null);
     setVoiceError(null);
     setInputText("");
     lastPromptRef.current = "";
@@ -626,6 +763,29 @@ export default function ChatContainer() {
       }
     }
   }, [stop, stopTtsPlayback, revokeTtsCache, setRawMessages, clearError]);
+
+  const handleStop = useCallback(async () => {
+    isCancellingRef.current = true;
+    const cancelledUserId = activeTurnUserIdRef.current;
+    lastPromptRef.current = "";
+    setFailedPrompt(null);
+    setInterruptedMessageId(null);
+    clearError();
+
+    try {
+      await stop();
+    } finally {
+      isCancellingRef.current = false;
+      if (activeTurnUserIdRef.current === cancelledUserId) {
+        activeTurnUserIdRef.current = null;
+      }
+      if (cancelledUserId) {
+        setRawMessages((prev) =>
+          removeCancelledTurnMessages(prev, cancelledUserId),
+        );
+      }
+    }
+  }, [clearError, setRawMessages, stop]);
 
   function handleBackClick() {
     if (!hasConversation) return;
@@ -692,15 +852,33 @@ export default function ChatContainer() {
     };
   }, [hasConversation]);
 
-  async function handleSend(text: string) {
+  async function handleSend(text: string, languageOverride?: string) {
     const trimmed = text.trim();
     if (!trimmed || isLoading || !featureStatusRef.current.chat.available) {
       return;
     }
 
+    let effectiveLanguage = languageRef.current || DEFAULT_LANGUAGE_ID;
+    if (
+      languageOverride &&
+      isSupportedLanguageId(languageOverride) &&
+      languageOverride !== "auto"
+    ) {
+      applyDetectedLanguage(languageOverride);
+      effectiveLanguage = languageOverride;
+    } else {
+      const detectedFromText = detectLanguageFromText(trimmed);
+      if (detectedFromText && detectedFromText !== "auto") {
+        applyDetectedLanguage(detectedFromText);
+        effectiveLanguage = detectedFromText;
+      }
+    }
+
+    stopTtsPlayback();
     unlockAudioElement();
     lastPromptRef.current = trimmed;
     setFailedPrompt(null);
+    setInterruptedMessageId(null);
     setVoiceError(null);
     setInputText("");
 
@@ -710,7 +888,20 @@ export default function ChatContainer() {
     }
 
     clearError();
-    await sendMessage({ text: trimmed }, { body: { language } });
+    const userMsgId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `user-${crypto.randomUUID()}`
+        : `user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    activeTurnUserIdRef.current = userMsgId;
+
+    await sendMessage(
+      {
+        id: userMsgId,
+        role: "user",
+        parts: [{ type: "text", text: trimmed }],
+      },
+      { body: { language: effectiveLanguage } },
+    );
   }
 
   const handleToggleSpeak = useCallback(
@@ -735,29 +926,49 @@ export default function ChatContainer() {
     if (!next) {
       stopTtsPlayback();
     } else {
-      unlockAudioElement();
+      stopTtsPlayback();
+    unlockAudioElement();
     }
   }
 
   async function handleRetry() {
     if (!failedPrompt || isLoading) return;
-    await handleSend(failedPrompt);
+    const promptToSend = failedPrompt;
+    if (interruptedMessageId) {
+      setRawMessages((prev) => {
+        const tail = prev[prev.length - 1];
+        if (tail?.id === interruptedMessageId) {
+          const hasPrecedingUser = prev[prev.length - 2]?.role === "user";
+          return prev.slice(0, hasPrecedingUser ? -2 : -1);
+        }
+        return prev;
+      });
+    }
+    await handleSend(promptToSend);
   }
 
   function handleDismissError() {
     clearError();
     setFailedPrompt(null);
+    setInterruptedMessageId(null);
     setVoiceError(null);
   }
 
   const ttsDisabledHint = formatQuotaDisabledMessage(
-    "Voice replies",
+    ui.voiceRepliesFeature,
     featureStatus.tts,
+    ui,
   );
-  const alertMessage = error ? formatClientErrorMessage(error) : voiceError;
+  const ttsUsingFallback = Boolean(
+    !ttsDisabledHint && featureStatus.tts.usingFallback,
+  );
+  const ttsTooltip = !ttsDisabledHint
+    ? formatModelTooltip(featureStatus.tts, "Gemini 3.8 Flash TTS", ui)
+    : null;
+  const alertMessage = error ? formatClientErrorMessage(error, ui) : voiceError;
 
   return (
-    <div className="flex flex-col h-dvh w-full">
+    <div dir={isRtl ? "rtl" : "ltr"} className="flex flex-col h-dvh w-full">
       {/* Frosted Modern Header */}
       <header className="sticky top-0 z-20 flex items-center justify-between gap-2 sm:gap-3 border-b border-border/60 px-3 sm:px-6 lg:px-8 py-3 backdrop-blur-md bg-background-overlay">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -771,8 +982,8 @@ export default function ChatContainer() {
                 ? "hover:bg-emerald-500/20 transition-colors cursor-pointer"
                 : "cursor-default pointer-events-none",
             )}
-            title={hasConversation ? "Back to home" : ""}
-            aria-label={hasConversation ? "Back to home" : "Netra"}
+            title={hasConversation ? ui.backToHome : ""}
+            aria-label={hasConversation ? ui.backToHome : ui.brandName}
           >
             <span
               className={`text-lg select-none transition-all duration-300 ease-in-out ${
@@ -789,21 +1000,21 @@ export default function ChatContainer() {
                 hasConversation
                   ? "scale-100 rotate-0 opacity-100"
                   : "scale-0 rotate-90 opacity-0"
-              }`}
+              } ${isRtl ? "rotate-180" : ""}`}
               aria-hidden
             />
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2 align-middle">
-              <span className="text-base font-semibold tracking-tight text-foreground outline-none truncate">
-                Netra
+              <span className="text-base font-semibold tracking-tight text-emerald-700 dark:text-emerald-400 outline-none truncate">
+                {ui.brandName}
               </span>
               <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
-                Ayurvedic Guide
+                {ui.headerBadge}
               </span>
             </div>
-            <p className="text-xs text-muted-foreground mt-0.75 truncate">
-              Content from{" "}
+            <p className="text-xs text-muted-foreground mt-0.75 leading-snug sm:truncate">
+              {ui.headerContentPrefix}{" "}
               <a
                 href="https://www.sreedhareeyam.com"
                 target="_blank"
@@ -811,45 +1022,47 @@ export default function ChatContainer() {
                 className="cursor-pointer underline underline-offset-2 hover:text-emerald-600 dark:hover:text-emerald-400 transition-none hover:transition-colors hover:duration-150"
               >
                 sreedhareeyam.com
-              </a>{" "}
-              · Unofficial Demo
+              </a>
+              <span className="hidden min-[400px]:inline"> · {ui.headerUnofficialDemo}</span>
             </p>
           </div>
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <LanguageSelect
             value={language}
-            onChange={(nextLang) =>
-              writePreference(
-                LANGUAGE_STORAGE_KEY,
-                isSupportedLanguageId(nextLang) ? nextLang : DEFAULT_LANGUAGE_ID,
-              )
-            }
-            disabled={isLoading}
+            label={ui.responseLanguageLabel}
           />
-          <QuotaHint hint={ttsDisabledHint} placement="bottom" align="end">
+          <QuotaHint
+            hint={ttsDisabledHint ?? ttsTooltip}
+            tone={
+              ttsDisabledHint || ttsUsingFallback
+                ? "warning"
+                : "neutral"
+            }
+            placement="bottom"
+            align="end"
+          >
             {({ tooltipId, showTouchHint }) => {
               const soundBlocked = Boolean(ttsDisabledHint);
+              const soundOnBackup = Boolean(!soundBlocked && ttsUsingFallback);
+              const activeSoundHint = ttsDisabledHint ?? ttsTooltip;
               return (
                 <button
                   type="button"
                   onClick={() => handleToggleAutoSound(showTouchHint)}
                   aria-disabled={soundBlocked || undefined}
-                  aria-describedby={soundBlocked ? tooltipId : undefined}
+                  aria-describedby={activeSoundHint ? tooltipId : undefined}
                   aria-pressed={soundBlocked ? undefined : autoSound}
                   aria-label={
                     soundBlocked
-                      ? "Auto voice replies temporarily unavailable due to high traffic"
+                      ? ui.voiceRepliesPausedAria
                       : autoSound
-                        ? "Mute auto voice replies"
-                        : "Enable auto voice replies"
-                  }
-                  title={
-                    soundBlocked
-                      ? undefined
-                      : autoSound
-                        ? "Auto voice replies on (click to mute)"
-                        : "Auto voice replies off (click to unmute)"
+                        ? ttsTooltip
+                          ? `${ui.muteAutoVoice} — ${ttsTooltip}`
+                          : ui.muteAutoVoice
+                        : ttsTooltip
+                          ? `${ui.enableAutoVoice} — ${ttsTooltip}`
+                          : ui.enableAutoVoice
                   }
                   className={cn(
                     "relative inline-flex items-center justify-center h-9 w-9 lg:h-8 lg:w-8 rounded-full border transition-all shadow-xs select-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
@@ -865,9 +1078,12 @@ export default function ChatContainer() {
                   ) : (
                     <Volume2 className="size-4" aria-hidden="true" />
                   )}
-                  {soundBlocked && (
+                  {(soundBlocked || soundOnBackup) && (
                     <span
-                      className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
+                      className={cn(
+                        "absolute -top-0.5 -right-0.5 size-2 rounded-full",
+                        soundBlocked ? "bg-amber-500" : "bg-emerald-700 dark:bg-emerald-500",
+                      )}
                       aria-hidden="true"
                     />
                   )}
@@ -875,7 +1091,7 @@ export default function ChatContainer() {
               );
             }}
           </QuotaHint>
-          <ThemeToggle />
+          <ThemeToggle label={ui.toggleTheme} />
         </div>
       </header>
 
@@ -883,11 +1099,15 @@ export default function ChatContainer() {
       <MessageList
         messages={messages}
         isLoading={isLoading}
+        interruptedMessageId={interruptedMessageId}
         onSelectPrompt={handleSend}
         activeTtsMessageId={activeTtsMessageId}
         ttsStatus={ttsStatus}
         ttsDisabledHint={ttsDisabledHint}
+        ttsTooltip={ttsTooltip}
+        ttsUsingFallback={ttsUsingFallback}
         onToggleSpeak={handleToggleSpeak}
+        ui={ui}
       />
 
       {/* Persistent assertive live region for API / rate-limit / voice / network errors */}
@@ -912,14 +1132,14 @@ export default function ChatContainer() {
                   className="inline-flex items-center gap-1.5 min-h-7 px-2.5 py-1 rounded-lg bg-destructive/15 hover:bg-destructive/25 text-destructive text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Retry</span>
+                  <span>{ui.retry}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={handleDismissError}
                 className="inline-flex items-center justify-center min-h-7 min-w-7 p-1 rounded-lg hover:bg-destructive/15 transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-                aria-label="Dismiss error"
+                aria-label={ui.dismissError}
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -934,11 +1154,13 @@ export default function ChatContainer() {
           value={inputText}
           onChange={setInputText}
           onSend={handleSend}
-          onStop={stop}
+          onStop={handleStop}
           isLoading={isLoading}
           language={language}
+          ui={ui}
+          onDetectedLanguage={applyDetectedLanguage}
           onVoiceError={setVoiceError}
-          onBeforeVoiceOrSend={unlockAudioElement}
+          onBeforeVoiceOrSend={handleBeforeVoiceOrSend}
           onTranscribeQuotaUpdate={(next) =>
             setFeatureStatus((prev) => ({ ...prev, transcribe: next }))
           }
@@ -951,6 +1173,7 @@ export default function ChatContainer() {
         open={confirmResetOpen}
         onCancel={() => setConfirmResetOpen(false)}
         onConfirm={handleConfirmReset}
+        ui={ui}
       />
     </div>
   );

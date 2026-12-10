@@ -36,10 +36,11 @@ export function stripMarkdownForSpeech(markdown: string): string {
       .replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|[.,!?;:]|$)/g, "$1$2")
       // Strip decorative emojis/symbols while keeping Unicode letters/punctuation across scripts
       .replace(/[\u{1F300}-\u{1FAFF}]/gu, "")
-      // Clean repeated commas/spaces/newlines
+      // Clean repeated commas/ellipses/spaces/newlines (prevent dramatic hesitations)
+      .replace(/\.{3,}|…+/g, ".")
       .replace(/\s*,\s*(?:,\s*)+/g, ", ")
-      .replace(/\n{2,}/g, ". ")
-      .replace(/\n/g, " ")
+      .replace(/([^\s.!?।؟:;,\n])\s*\n+/g, "$1. ")
+      .replace(/\n+/g, " ")
       .replace(/\s{2,}/g, " ")
       .trim()
   );
