@@ -6,7 +6,7 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getUiStrings, type UiStrings } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { ChatMessage, Source } from "@/types";
+import { ChatMessage, Source, type TtsPlaybackStatus } from "@/types";
 import {
   BookOpen,
   Bot,
@@ -25,7 +25,7 @@ import remarkGfm from "remark-gfm";
 
 import QuotaHint from "./quota-hint";
 
-export type TtsPlaybackStatus = "idle" | "loading" | "playing";
+export type { TtsPlaybackStatus };
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -422,7 +422,7 @@ export default function MessageBubble({
               {timeString ? (
                 <time
                   suppressHydrationWarning
-                  className="text-[0.68rem] font-medium tracking-tight text-muted-foreground/75"
+                  className="text-[0.68rem] font-medium tracking-tight text-muted-foreground"
                 >
                   {timeString}
                 </time>

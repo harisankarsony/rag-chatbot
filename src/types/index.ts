@@ -1,5 +1,7 @@
 // Shared TypeScript types for the RAG chatbot
 
+export type TtsPlaybackStatus = "idle" | "loading" | "playing";
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
