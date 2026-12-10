@@ -11,10 +11,11 @@ import { useEffect } from "react";
  */
 export function WaterDropletEffect() {
   useEffect(() => {
-    // Respect user motion preference
+    // Respect user motion preference and skip touch-only devices where ripples are unused.
     if (
       typeof window === "undefined" ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      !window.matchMedia("(pointer: fine)").matches
     ) {
       return;
     }

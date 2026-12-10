@@ -6,7 +6,7 @@
 
 "use client";
 
-import { getUiStrings, type UiStrings } from "@/lib/i18n";
+import { getUiStrings, loadUiStrings, type UiStrings } from "@/lib/i18n";
 import { detectLanguageFromText } from "@/lib/language-detect";
 import { DEFAULT_LANGUAGE_ID, SUPPORTED_LANGUAGES } from "@/lib/languages";
 import {
@@ -23,7 +23,7 @@ import {
   type ClientFeatureStatusMap,
 } from "@/lib/quota-client";
 import { cn } from "@/lib/utils";
-import { ChatMessage, Source } from "@/types";
+import { ChatMessage, Source, type TtsPlaybackStatus } from "@/types";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import {
@@ -34,6 +34,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -44,11 +45,13 @@ import {
 } from "react";
 import ChatInput from "./chat-input";
 import LanguageSelect from "./language-select";
-import type { TtsPlaybackStatus } from "./message-bubble";
 import MessageList from "./message-list";
 import QuotaHint from "./quota-hint";
-import ResetChatDialog from "./reset-chat-dialog";
 import ThemeToggle from "./theme-toggle";
+
+const ResetChatDialog = dynamic(() => import("./reset-chat-dialog"), {
+  ssr: false,
+});
 
 const LANGUAGE_STORAGE_KEY = "rag-chat-language";
 const SOUND_STORAGE_KEY = "rag-chat-auto-sound";
@@ -256,7 +259,14 @@ export default function ChatContainer() {
       () => "1",
     ) === "1";
 
-  const ui = useMemo(() => getUiStrings(language), [language]);
+  const [loadedLocales, setLoadedLocales] = useState<
+    Partial<Record<string, UiStrings>>
+  >({});
+
+  const ui = useMemo(
+    () => getUiStrings(language, loadedLocales),
+    [language, loadedLocales],
+  );
   const isRtl = language === "ar";
 
   const languageRef = useRef(language);
@@ -286,9 +296,21 @@ export default function ChatContainer() {
   }, [ui]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    document.documentElement.lang = language === "auto" ? "en" : language;
-    document.documentElement.dir = isRtl ? "rtl" : "ltr";
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = language === "auto" ? "en" : language;
+      document.documentElement.dir = isRtl ? "rtl" : "ltr";
+    }
+    if (language === "en" || language === "auto") return;
+    let active = true;
+    void loadUiStrings(language).then((strings) => {
+      if (!active) return;
+      setLoadedLocales((prev) =>
+        prev[language] === strings ? prev : { ...prev, [language]: strings },
+      );
+    });
+    return () => {
+      active = false;
+    };
   }, [language, isRtl]);
 
   const applyDetectedLanguage = useCallback((detectedLang: string) => {
@@ -317,9 +339,19 @@ export default function ChatContainer() {
   }, []);
 
   useEffect(() => {
+    // Defer non-critical quota snapshot until browser idle so first paint stays unblocked.
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(
+        () => {
+          void refreshFeatureLimits();
+        },
+        { timeout: 1000 },
+      );
+      return () => window.cancelIdleCallback(idleId);
+    }
     const timer = window.setTimeout(() => {
       void refreshFeatureLimits();
-    }, 0);
+    }, 200);
     return () => window.clearTimeout(timer);
   }, [refreshFeatureLimits]);
 
@@ -1173,12 +1205,14 @@ export default function ChatContainer() {
         />
       </div>
 
-      <ResetChatDialog
-        open={confirmResetOpen}
-        onCancel={() => setConfirmResetOpen(false)}
-        onConfirm={handleConfirmReset}
-        ui={ui}
-      />
+      {confirmResetOpen && (
+        <ResetChatDialog
+          open={confirmResetOpen}
+          onCancel={() => setConfirmResetOpen(false)}
+          onConfirm={handleConfirmReset}
+          ui={ui}
+        />
+      )}
     </div>
   );
 }

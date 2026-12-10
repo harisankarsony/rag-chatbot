@@ -997,7 +997,7 @@ export default function ChatInput({
           </QuotaHint>
         )}
       </form>
-      <p className="mt-3 text-center text-xs text-muted-foreground/60 tracking-tight">
+      <p className="mt-3 text-center text-xs text-muted-foreground tracking-tight">
         {ui.developedBy}{" "}
         <a
           href="https://github.com/harisankarsony"

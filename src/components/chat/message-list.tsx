@@ -1,10 +1,13 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getUiStrings, type UiStrings } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { ChatMessage } from "@/types";
+import { ChatMessage, type TtsPlaybackStatus } from "@/types";
 import { ArrowUp, ArrowUpRight, Bot } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import MessageBubble, { type TtsPlaybackStatus } from "./message-bubble";
+
+// Lazy-load the Markdown renderer & citation tree only once messages exist.
+const MessageBubble = dynamic(() => import("./message-bubble"), { ssr: false });
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -149,8 +152,8 @@ export default function MessageList({
         )}
       >
         {messages?.length === 0 && !isLoading ? (
-          // Modern Tech Minimalist Empty State
-          <div className="m-auto flex flex-col items-center py-1 sm:py-2 text-center w-full animate-message-appear">
+          // Render hero immediately opaque on initial load so LCP paints without animation delay.
+          <div className="m-auto flex flex-col items-center py-1 sm:py-2 text-center w-full">
             {/* Header-matching Herb Emblem with Animated Leaves */}
             <div className="group cursor-default relative mb-3 sm:mb-4 flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 shadow-md shadow-emerald-500/10 transition-all duration-300 hover:scale-105 hover:bg-emerald-500/15">
               {/* Subtle ambient breathing aura */}
