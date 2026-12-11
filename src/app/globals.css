@@ -58,6 +58,140 @@ html[lang="bn"] { --font-script: var(--font-bn); }
 html[lang="gu"] { --font-script: var(--font-gu); }
 html[lang="ar"] { --font-script: var(--font-ar); }
 
+/* Pre-paint header preference selectors to eliminate language and sound flashes on reload */
+.lang-pill-opt {
+  display: none;
+}
+
+html:not([data-chat-lang]) .lang-pill-opt[data-lang-opt="auto"],
+html[data-chat-lang="auto"] .lang-pill-opt[data-lang-opt="auto"],
+html[data-chat-lang="en"] .lang-pill-opt[data-lang-opt="en"],
+html[data-chat-lang="ml"] .lang-pill-opt[data-lang-opt="ml"],
+html[data-chat-lang="hi"] .lang-pill-opt[data-lang-opt="hi"],
+html[data-chat-lang="ta"] .lang-pill-opt[data-lang-opt="ta"],
+html[data-chat-lang="kn"] .lang-pill-opt[data-lang-opt="kn"],
+html[data-chat-lang="te"] .lang-pill-opt[data-lang-opt="te"],
+html[data-chat-lang="mr"] .lang-pill-opt[data-lang-opt="mr"],
+html[data-chat-lang="bn"] .lang-pill-opt[data-lang-opt="bn"],
+html[data-chat-lang="gu"] .lang-pill-opt[data-lang-opt="gu"],
+html[data-chat-lang="ar"] .lang-pill-opt[data-lang-opt="ar"],
+html[data-chat-lang="es"] .lang-pill-opt[data-lang-opt="es"],
+html[data-chat-lang="fr"] .lang-pill-opt[data-lang-opt="fr"] {
+  display: inline;
+}
+
+.sound-toggle-btn {
+  border-color: rgb(16 185 129 / 0.4);
+  background-color: rgb(16 185 129 / 0.15);
+  color: #047857;
+  cursor: pointer;
+}
+
+.sound-toggle-btn:hover {
+  border-color: rgb(16 185 129 / 0.6);
+  background-color: rgb(16 185 129 / 0.25);
+}
+
+html.dark .sound-toggle-btn {
+  border-color: rgb(52 211 153 / 0.4);
+  background-color: rgb(16 185 129 / 0.2);
+  color: #6ee7b7;
+}
+
+html.dark .sound-toggle-btn:hover {
+  background-color: rgb(16 185 129 / 0.3);
+}
+
+html[data-chat-sound="0"]:not([data-tts-blocked="1"]) .sound-toggle-btn {
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  background-color: color-mix(in srgb, var(--card) 70%, transparent);
+  color: var(--muted-foreground);
+}
+
+html[data-chat-sound="0"]:not([data-tts-blocked="1"]) .sound-toggle-btn:hover {
+  border-color: rgb(16 185 129 / 0.4);
+  background-color: rgb(16 185 129 / 0.15);
+  color: #047857;
+}
+
+html.dark[data-chat-sound="0"]:not([data-tts-blocked="1"]) .sound-toggle-btn {
+  border-color: rgb(63 63 70 / 0.8);
+  background-color: rgb(39 39 42 / 0.6);
+  color: #a1a1aa;
+}
+
+html.dark[data-chat-sound="0"]:not([data-tts-blocked="1"]) .sound-toggle-btn:hover {
+  background-color: rgb(16 185 129 / 0.2);
+  color: #6ee7b7;
+}
+
+html[data-tts-blocked="1"] .sound-toggle-btn {
+  border-color: rgb(245 158 11 / 0.35);
+  background-color: rgb(245 158 11 / 0.1);
+  color: var(--muted-foreground);
+  cursor: not-allowed;
+}
+
+html.dark[data-tts-blocked="1"] .sound-toggle-btn {
+  border-color: rgb(251 191 36 / 0.35);
+  background-color: rgb(245 158 11 / 0.1);
+  color: #a1a1aa;
+}
+
+html[data-chat-ready="1"] .sound-toggle-btn {
+  transition: color 150ms, background-color 150ms, border-color 150ms;
+}
+
+.sound-icon-on {
+  display: block;
+}
+
+.sound-icon-off,
+.sound-status-dot {
+  display: none;
+}
+
+html[data-chat-sound="0"] .sound-icon-on,
+html[data-tts-blocked="1"] .sound-icon-on {
+  display: none;
+}
+
+html[data-chat-sound="0"] .sound-icon-off,
+html[data-tts-blocked="1"] .sound-icon-off {
+  display: block;
+}
+
+html[data-tts-blocked="1"] .sound-status-dot {
+  display: block;
+  background-color: #f59e0b;
+}
+
+html[data-tts-fallback="1"]:not([data-tts-blocked="1"]) .sound-status-dot {
+  display: block;
+  background-color: #047857;
+}
+
+html.dark[data-tts-fallback="1"]:not([data-tts-blocked="1"]) .sound-status-dot {
+  background-color: #10b981;
+}
+
+html[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] {
+  border-color: rgb(245 158 11 / 0.3);
+  background-color: rgb(245 158 11 / 0.1);
+  color: var(--muted-foreground);
+  cursor: not-allowed;
+}
+
+html.dark[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] {
+  border-color: rgb(251 191 36 / 0.3);
+  color: #71717a;
+}
+
+html[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] .mic-status-dot {
+  display: block;
+  background-color: #f59e0b;
+}
+
 :root {
   color-scheme: light;
   --background: oklch(0.985 0.003 160);

@@ -55,6 +55,7 @@ const ResetChatDialog = dynamic(() => import("./reset-chat-dialog"), {
 
 const LANGUAGE_STORAGE_KEY = "rag-chat-language";
 const SOUND_STORAGE_KEY = "rag-chat-auto-sound";
+const QUOTA_CACHE_KEY = "rag-chat-quota-cache";
 const PREF_CHANGE_EVENT = "rag-chat-pref-change";
 const SILENT_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -107,6 +108,14 @@ function readPreference(
 function writePreference(key: string, value: string) {
   fallbackPrefs[key] = value;
   if (typeof window !== "undefined") {
+    if (key === LANGUAGE_STORAGE_KEY && typeof document !== "undefined") {
+      const root = document.documentElement;
+      root.dataset.chatLang = value;
+      root.lang = value === "auto" ? "en" : value;
+      root.dir = value === "ar" ? "rtl" : "ltr";
+    } else if (key === SOUND_STORAGE_KEY && typeof document !== "undefined") {
+      document.documentElement.dataset.chatSound = value;
+    }
     try {
       window.localStorage.setItem(key, value);
     } catch {
@@ -297,8 +306,11 @@ export default function ChatContainer() {
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.documentElement.lang = language === "auto" ? "en" : language;
-      document.documentElement.dir = isRtl ? "rtl" : "ltr";
+      const root = document.documentElement;
+      root.dataset.chatLang = language;
+      root.dataset.chatSound = autoSound ? "1" : "0";
+      root.lang = language === "auto" ? "en" : language;
+      root.dir = isRtl ? "rtl" : "ltr";
     }
     if (language === "en" || language === "auto") return;
     let active = true;
@@ -311,7 +323,56 @@ export default function ChatContainer() {
     return () => {
       active = false;
     };
-  }, [language, isRtl]);
+  }, [language, autoSound, isRtl]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const rafId = window.requestAnimationFrame(() => {
+      document.documentElement.dataset.chatReady = "1";
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const root = document.documentElement;
+    const ttsBlocked = !featureStatus.tts.available;
+    const ttsFallback = !ttsBlocked && Boolean(featureStatus.tts.usingFallback);
+    if (ttsBlocked) {
+      root.dataset.ttsBlocked = "1";
+      delete root.dataset.ttsFallback;
+    } else {
+      delete root.dataset.ttsBlocked;
+      if (ttsFallback) {
+        root.dataset.ttsFallback = "1";
+      } else {
+        delete root.dataset.ttsFallback;
+      }
+    }
+    if (!featureStatus.transcribe.available) {
+      root.dataset.micBlocked = "1";
+    } else {
+      delete root.dataset.micBlocked;
+    }
+    try {
+      const now = Date.now();
+      window.sessionStorage.setItem(
+        QUOTA_CACHE_KEY,
+        JSON.stringify({
+          ttsBlockedUntil: ttsBlocked
+            ? now + Math.max(1, featureStatus.tts.retryAfterSeconds) * 1000
+            : 0,
+          ttsUsingFallback: ttsFallback,
+          micBlockedUntil: !featureStatus.transcribe.available
+            ? now +
+              Math.max(1, featureStatus.transcribe.retryAfterSeconds) * 1000
+            : 0,
+        }),
+      );
+    } catch {
+      // Ignore sessionStorage errors in restricted browser modes
+    }
+  }, [featureStatus]);
 
   const applyDetectedLanguage = useCallback((detectedLang: string) => {
     if (!persistDetectedLanguage(detectedLang)) return;
@@ -1080,7 +1141,6 @@ export default function ChatContainer() {
           >
             {({ tooltipId, showTouchHint }) => {
               const soundBlocked = Boolean(ttsDisabledHint);
-              const soundOnBackup = Boolean(!soundBlocked && ttsUsingFallback);
               const activeSoundHint = ttsDisabledHint ?? ttsTooltip;
               return (
                 <button
@@ -1100,29 +1160,14 @@ export default function ChatContainer() {
                           ? `${ui.enableAutoVoice} — ${ttsTooltip}`
                           : ui.enableAutoVoice
                   }
-                  className={cn(
-                    "relative inline-flex items-center justify-center h-9 w-9 lg:h-8 lg:w-8 rounded-full border transition-all shadow-xs select-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
-                    soundBlocked
-                      ? "border-amber-500/35 bg-amber-500/10 text-muted-foreground/60 cursor-not-allowed dark:border-amber-400/35 dark:bg-amber-500/10 dark:text-zinc-500"
-                      : autoSound
-                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 hover:border-emerald-500/60 dark:border-emerald-400/40 dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30 cursor-pointer"
-                        : "border-border/80 bg-card/70 text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-700 hover:border-emerald-500/40 dark:border-zinc-700/80 dark:bg-zinc-800/60 dark:text-zinc-400 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300 cursor-pointer",
-                  )}
+                  className="sound-toggle-btn relative inline-flex items-center justify-center h-9 w-9 lg:h-8 lg:w-8 rounded-full border shadow-xs select-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                 >
-                  {soundBlocked || !autoSound ? (
-                    <VolumeX className="size-4" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="size-4" aria-hidden="true" />
-                  )}
-                  {(soundBlocked || soundOnBackup) && (
-                    <span
-                      className={cn(
-                        "absolute -top-0.5 -right-0.5 size-2 rounded-full",
-                        soundBlocked ? "bg-amber-500" : "bg-emerald-700 dark:bg-emerald-500",
-                      )}
-                      aria-hidden="true"
-                    />
-                  )}
+                  <Volume2 className="sound-icon-on size-4" aria-hidden="true" />
+                  <VolumeX className="sound-icon-off size-4" aria-hidden="true" />
+                  <span
+                    className="sound-status-dot absolute -top-0.5 -right-0.5 size-2 rounded-full"
+                    aria-hidden="true"
+                  />
                 </button>
               );
             }}

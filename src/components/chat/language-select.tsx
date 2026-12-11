@@ -10,6 +10,8 @@ interface LanguageSelectProps {
 
 /**
  * Read-only status pill displaying the active or auto-detected response language.
+ * Renders all 13 labels CSS-gated by `html[data-chat-lang]` so SSR and saved-preference
+ * reloads never flash "Auto" before hydration completes.
  */
 export default function LanguageSelect({
   value,
@@ -18,8 +20,6 @@ export default function LanguageSelect({
   const activeOption =
     SUPPORTED_LANGUAGES.find((lang) => lang.id === value) ??
     SUPPORTED_LANGUAGES[0];
-  const mobileLabel =
-    activeOption.id === "auto" ? "Auto" : activeOption.nativeLabel;
   const desktopLabel =
     activeOption.id === "auto"
       ? activeOption.label
@@ -38,8 +38,32 @@ export default function LanguageSelect({
         className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
         aria-hidden="true"
       />
-      <span className="sm:hidden truncate">{mobileLabel}</span>
-      <span className="hidden sm:inline truncate">{desktopLabel}</span>
+      <span className="sm:hidden truncate">
+        {SUPPORTED_LANGUAGES.map((lang) => (
+          <span
+            key={lang.id}
+            data-lang-opt={lang.id}
+            className="lang-pill-opt"
+          >
+            {lang.id === "auto" ? "Auto" : lang.nativeLabel}
+          </span>
+        ))}
+      </span>
+      <span className="hidden sm:inline truncate">
+        {SUPPORTED_LANGUAGES.map((lang) => (
+          <span
+            key={lang.id}
+            data-lang-opt={lang.id}
+            className="lang-pill-opt"
+          >
+            {lang.id === "auto"
+              ? lang.label
+              : lang.label === lang.nativeLabel
+                ? lang.label
+                : `${lang.nativeLabel} (${lang.label})`}
+          </span>
+        ))}
+      </span>
     </div>
   );
 }

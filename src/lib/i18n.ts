@@ -42,8 +42,11 @@ export interface UiStrings {
   ];
   scrollToTop: string;
   placeholderIdle: string;
+  placeholderIdleMobile: string;
   placeholderRecording: string;
+  placeholderRecordingMobile: string;
   placeholderTranscribing: string;
+  placeholderTranscribingMobile: string;
   clearInput: string;
   micHttpsHint: string;
   micUnsupportedHint: string;
@@ -165,8 +168,11 @@ export const EN_STRINGS: UiStrings = {
   ],
   scrollToTop: "Scroll to top",
   placeholderIdle: "Ask Netra about eye care & treatments...",
+  placeholderIdleMobile: "Ask about eye care...",
   placeholderRecording: "Listening... pause to auto-send or tap send",
+  placeholderRecordingMobile: "Listening...",
   placeholderTranscribing: "Transcribing voice input...",
+  placeholderTranscribingMobile: "Transcribing...",
   clearInput: "Clear input",
   micHttpsHint: "Voice input requires HTTPS (or localhost).",
   micUnsupportedHint: "Voice input is not supported in this browser.",

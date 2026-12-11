@@ -218,34 +218,35 @@ export async function POST(request: Request) {
         ? "gemini-3.1-flash-lite"
         : "gemini-flash-lite-latest";
 
-    // Fail over before the first emitted token when the primary model stalls or errors;
-    // once streaming begins, enforce an idle chunk timeout to avoid silent hangs.
+    // Stream via standard generateContent SSE (`google(...)`) for reliability; fail over
+    // before the first token or continue mid-stream via `fallbackChatModelId` if primary stalls/errors.
     const FIRST_TOKEN_FAILOVER_MS = 10_000;
     const CHUNK_IDLE_TIMEOUT_MS = 18_000;
 
     const createChatStream = (
       useFallback = false,
       signal: AbortSignal = request.signal,
-    ) =>
-      streamText({
-        model: useFallback
-          ? google(fallbackChatModelId)
-          : google.interactions(chatModelId),
+      messagesOverride: typeof modelMessages = modelMessages,
+    ) => {
+      const targetModelId = useFallback ? fallbackChatModelId : chatModelId;
+      const supportsMinimalThinking = /^gemini-3\./i.test(targetModelId);
+      return streamText({
+        model: google(targetModelId),
         system: buildSystemPrompt(context, resolvedLanguage),
-        messages: modelMessages,
+        messages: messagesOverride,
         abortSignal: signal,
-        maxRetries: 0,
-        ...(!useFallback
+        maxRetries: useFallback ? 1 : 0,
+        ...(supportsMinimalThinking
           ? {
               providerOptions: {
                 google: {
-                  store: false,
-                  thinkingLevel: "minimal",
+                  thinkingConfig: { thinkingLevel: "minimal" },
                 },
               },
             }
           : {}),
       });
+    };
 
     const handleStreamError = (err: unknown) => {
       console.error("Stream generation error:", err);
@@ -267,7 +268,6 @@ export async function POST(request: Request) {
     });
 
     const primaryResult = createChatStream(false, primaryAbort.signal);
-    let emittedText = false;
 
     const readPartWithTimeout = async <T,>(
       promise: Promise<T>,
@@ -301,6 +301,10 @@ export async function POST(request: Request) {
         // Track whether a terminal error chunk was already emitted so trailing upstream
         // "finish" events never overwrite a rate-limit or specific failure message.
         let terminalErrorEmitted = false;
+        let emittedText = false;
+        let streamedText = "";
+        let activeTextPartId: string | null = null;
+        let inStep = false;
 
         const emitRateLimitStreamError = async (err: unknown) => {
           if (terminalErrorEmitted) return;
@@ -345,10 +349,64 @@ export async function POST(request: Request) {
           controller.enqueue({
             type: "error",
             error: new ChatApiError(
-              "The AI response connection was interrupted before finishing. Please retry.",
+              emittedText
+                ? "The AI response connection was interrupted before finishing. Please retry."
+                : "The AI service connection was temporarily interrupted or busy. Please try again.",
               { status: 503, code: "UPSTREAM_UNAVAILABLE" },
             ),
           });
+        };
+
+        const failoverToFallback = async (
+          reader: ReadableStreamDefaultReader<
+            typeof primaryResult.stream extends ReadableStream<infer U>
+              ? U
+              : never
+          >,
+        ) => {
+          primaryAbort.abort();
+          await reader.cancel().catch(() => {});
+
+          if (activeTextPartId !== null) {
+            controller.enqueue({ type: "text-end", id: activeTextPartId });
+            activeTextPartId = null;
+          }
+          if (inStep) {
+            controller.enqueue({ type: "finish-step" });
+            inStep = false;
+          }
+
+          const messagesForFallback: typeof modelMessages =
+            emittedText && streamedText.trim().length > 0
+              ? [
+                  ...modelMessages,
+                  { role: "assistant", content: streamedText },
+                  {
+                    role: "user",
+                    content:
+                      "Your previous response stopped unexpectedly mid-sentence. Continue seamlessly from the exact last word above without repeating any text already written, keeping the exact same language and markdown formatting.",
+                  },
+                ]
+              : modelMessages;
+
+          try {
+            await pipeFrom(
+              createChatStream(true, request.signal, messagesForFallback).stream,
+              false,
+            );
+          } catch (fallbackErr) {
+            await emitClassifiedStreamError(fallbackErr);
+          }
+        };
+
+        const remapPartIds = <T extends { type: string; id?: string }>(
+          part: T,
+          isFallbackPass: boolean,
+        ): T => {
+          if (!isFallbackPass || !("id" in part) || typeof part.id !== "string") {
+            return part;
+          }
+          return { ...part, id: `fb-${part.id}` };
         };
 
         const pipeFrom = async (
@@ -356,6 +414,7 @@ export async function POST(request: Request) {
           allowFallback: boolean,
         ) => {
           const reader = stream.getReader();
+          let sawFinish = false;
           try {
             while (true) {
               const timeoutMs =
@@ -374,14 +433,16 @@ export async function POST(request: Request) {
                   `Chat model (${allowFallback ? chatModelId : fallbackChatModelId})`,
                 );
               } catch (readErr) {
-                if (allowFallback && !emittedText && !request.signal.aborted) {
+                if (
+                  allowFallback &&
+                  !request.signal.aborted &&
+                  !isAuthConfigError(readErr)
+                ) {
                   console.warn(
-                    `Primary chat model "${chatModelId}" stalled/failed before first token; failing over to "${fallbackChatModelId}":`,
+                    `Primary chat model "${chatModelId}" stalled/failed (${emittedText ? "mid-stream" : "before first token"}); failing over to "${fallbackChatModelId}":`,
                     readErr,
                   );
-                  primaryAbort.abort();
-                  await reader.cancel().catch(() => {});
-                  await pipeFrom(createChatStream(true).stream, false);
+                  await failoverToFallback(reader);
                   return;
                 }
                 console.warn(
@@ -392,27 +453,65 @@ export async function POST(request: Request) {
                 return;
               }
 
-              const { done, value: part } = readOutcome;
-              if (done) break;
+              const { done, value: rawPart } = readOutcome;
+              if (done) {
+                if (!sawFinish && !request.signal.aborted) {
+                  if (allowFallback) {
+                    console.warn(
+                      `Primary chat model "${chatModelId}" ended prematurely without finish event; failing over to "${fallbackChatModelId}".`,
+                    );
+                    await failoverToFallback(reader);
+                    return;
+                  }
+                  if (activeTextPartId !== null) {
+                    controller.enqueue({
+                      type: "text-end",
+                      id: activeTextPartId,
+                    });
+                    activeTextPartId = null;
+                  }
+                  if (inStep) {
+                    controller.enqueue({ type: "finish-step" });
+                    inStep = false;
+                  }
+                  if (!emittedText && !terminalErrorEmitted) {
+                    await emitClassifiedStreamError(
+                      new Error("Chat stream ended prematurely without output"),
+                    );
+                    return;
+                  }
+                }
+                break;
+              }
 
-              if (part.type === "text-delta" && part.text) {
+              const part = remapPartIds(rawPart, !allowFallback);
+
+              if (part.type === "start-step") {
+                inStep = true;
+              } else if (part.type === "finish-step") {
+                inStep = false;
+              } else if (part.type === "text-start") {
+                activeTextPartId = part.id;
+              } else if (part.type === "text-delta" && part.text) {
                 emittedText = true;
+                streamedText += part.text;
+              } else if (part.type === "text-end") {
+                if (activeTextPartId === part.id) {
+                  activeTextPartId = null;
+                }
               }
 
               if (part.type === "error") {
                 if (
                   allowFallback &&
-                  !emittedText &&
                   !request.signal.aborted &&
-                  !isRateLimitError(part.error)
+                  !isAuthConfigError(part.error)
                 ) {
                   console.warn(
-                    `Primary chat model "${chatModelId}" failed before first token; failing over to "${fallbackChatModelId}":`,
+                    `Primary chat model "${chatModelId}" failed (${emittedText ? "mid-stream" : "before first token"}); failing over to "${fallbackChatModelId}":`,
                     part.error,
                   );
-                  primaryAbort.abort();
-                  await reader.cancel().catch(() => {});
-                  await pipeFrom(createChatStream(true).stream, false);
+                  await failoverToFallback(reader);
                   return;
                 }
 
@@ -426,6 +525,7 @@ export async function POST(request: Request) {
               }
 
               if (part.type === "finish") {
+                sawFinish = true;
                 if (terminalErrorEmitted) {
                   return;
                 }
@@ -437,16 +537,13 @@ export async function POST(request: Request) {
                 ) {
                   if (
                     allowFallback &&
-                    !emittedText &&
                     !request.signal.aborted &&
                     unified !== "content-filter"
                   ) {
                     console.warn(
-                      `Primary chat model "${chatModelId}" ended with "${unified}" before first token; failing over to "${fallbackChatModelId}".`,
+                      `Primary chat model "${chatModelId}" ended with "${unified}"; failing over to "${fallbackChatModelId}".`,
                     );
-                    primaryAbort.abort();
-                    await reader.cancel().catch(() => {});
-                    await pipeFrom(createChatStream(true).stream, false);
+                    await failoverToFallback(reader);
                     return;
                   }
 

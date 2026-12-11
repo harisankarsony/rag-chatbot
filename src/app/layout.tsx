@@ -98,6 +98,10 @@ const fontVariablesClass = [
   notoArabic.variable,
 ].join(" ");
 
+// Hydrate saved language, auto-sound, and cached quota attributes synchronously
+// before the browser paints the header so reload never flashes default pills/icons.
+const PREPAINT_PREFS_SCRIPT = `(()=>{try{var r=document.documentElement;var l=localStorage.getItem("rag-chat-language");var lang=/^(auto|en|ml|hi|ta|kn|te|mr|bn|gu|ar|es|fr)$/.test(l||"")&&l?l:"auto";var s=localStorage.getItem("rag-chat-auto-sound");var sound=s==="0"||s==="1"?s:"1";r.dataset.chatLang=lang;r.dataset.chatSound=sound;r.lang=lang==="auto"?"en":lang;r.dir=lang==="ar"?"rtl":"ltr";var q=sessionStorage.getItem("rag-chat-quota-cache");if(q){var d=JSON.parse(q);var now=Date.now();if(d&&typeof d==="object"){if(typeof d.ttsBlockedUntil==="number"&&d.ttsBlockedUntil>now)r.dataset.ttsBlocked="1";else if(d.ttsUsingFallback)r.dataset.ttsFallback="1";if(typeof d.micBlockedUntil==="number"&&d.micBlockedUntil>now)r.dataset.micBlocked="1";}}}catch{}})();`;
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -120,6 +124,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${fontVariablesClass} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
+        <script
+          dangerouslySetInnerHTML={{ __html: PREPAINT_PREFS_SCRIPT }}
+        />
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           {children}
           <WaterDropletEffect />
