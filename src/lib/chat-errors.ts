@@ -121,7 +121,7 @@ export function isRateLimitError(err: unknown): boolean {
   const status = getNumericStatus(err);
   if (status === 429) return true;
   const text = getRawErrorText(err);
-  return /\b429\b|resource_exhausted|quota.?exceeded|rate.?limit|too many requests|tokens per min|requests per min/i.test(
+  return /\b429\b|resource[_\s-]+(?:has\s+been\s+)?exhausted|quota(?:[_\s-]+(?:exceeded|limit))?|check\s+quota|rate[_\s-]+limit(?:ed|_exceeded)?|too[_\s_-]+many[_\s_-]+requests|tokens\s+per\s+min|requests\s+per\s+min|exceeded\s+your\s+current\s+quota/i.test(
     text,
   );
 }
@@ -213,7 +213,7 @@ export function classifyChatError(err: unknown): ClassifiedChatError {
     status === 502 ||
     status === 503 ||
     status === 504 ||
-    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|fetch failed|apiconnectionerror|overloaded|service unavailable|interrupted|premature|socket hang up|\b503\b|\b504\b/i.test(
+    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|fetch failed|apiconnectionerror|overloaded|service[_\s-]+unavailable|high\s+demand|temporarily\s+unavailable|try\s+again\s+later|interrupted|premature|socket hang up|\b503\b|\b504\b/i.test(
       text,
     )
   ) {

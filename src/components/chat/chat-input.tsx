@@ -155,6 +155,7 @@ export default function ChatInput({
   );
 
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("idle");
+  const [isComposing, setIsComposing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [speechDetected, setSpeechDetected] = useState(false);
   const recorderSupported = useSyncExternalStore(
@@ -745,6 +746,18 @@ export default function ChatInput({
   const sendDisabled =
     voiceStatus === "transcribing" ||
     (voiceStatus === "idle" && !value.trim());
+  const desktopPlaceholder =
+    voiceStatus === "recording"
+      ? ui.placeholderRecording
+      : voiceStatus === "transcribing"
+        ? ui.placeholderTranscribing
+        : ui.placeholderIdle;
+  const mobilePlaceholder =
+    voiceStatus === "recording"
+      ? ui.placeholderRecordingMobile
+      : voiceStatus === "transcribing"
+        ? ui.placeholderTranscribingMobile
+        : ui.placeholderIdleMobile;
 
   return (
     <div className="w-full px-4 sm:px-6 lg:px-8 pb-5 lg:pb-7 pt-3 backdrop-blur-md bg-background-overlay border-t border-border/50">
@@ -765,34 +778,45 @@ export default function ChatInput({
             : "border-emerald-500/35 dark:border-emerald-400/35 bg-emerald-50/80 dark:bg-[#15231d] shadow-emerald-500/5 dark:shadow-black/40 hover:border-emerald-500/50 dark:hover:border-emerald-400/50 focus-within:border-emerald-500 dark:focus-within:border-emerald-400 focus-within:ring-4 focus-within:ring-emerald-500/20 focus-within:shadow-lg focus-within:shadow-emerald-500/10",
         )}
       >
-        <Input
-          id="chat-input"
-          ref={inputRef}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && e.nativeEvent.isComposing) {
-              e.preventDefault();
-            }
-            if (e.key === "Escape" && voiceStatus === "recording") {
-              e.preventDefault();
-              finishRecording({
-                upload: false,
-                autoSend: false,
-                forceUpload: false,
-              });
-            }
-          }}
-          placeholder={
-            voiceStatus === "recording"
-              ? ui.placeholderRecording
-              : voiceStatus === "transcribing"
-                ? ui.placeholderTranscribing
-                : ui.placeholderIdle
-          }
-          disabled={inputDisabled}
-          className="flex-1 border-0 bg-transparent dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent px-1 py-1 text-base font-medium placeholder:font-normal shadow-none focus-visible:ring-0 placeholder:text-muted-foreground/70 caret-emerald-500 dark:caret-emerald-400"
-        />
+        <div className="relative flex-1 min-w-0 flex items-center">
+          <Input
+            id="chat-input"
+            ref={inputRef}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onCompositionStart={() => setIsComposing(true)}
+            onCompositionEnd={() => setIsComposing(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && e.nativeEvent.isComposing) {
+                e.preventDefault();
+              }
+              if (e.key === "Escape" && voiceStatus === "recording") {
+                e.preventDefault();
+                finishRecording({
+                  upload: false,
+                  autoSend: false,
+                  forceUpload: false,
+                });
+              }
+            }}
+            placeholder=""
+            aria-label={desktopPlaceholder}
+            disabled={inputDisabled}
+            className="w-full border-0 bg-transparent dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent px-1 py-1 text-base font-medium shadow-none focus-visible:ring-0 caret-emerald-500 dark:caret-emerald-400"
+          />
+          {!value && !isComposing && (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute inset-x-1 top-1/2 -translate-y-1/2 truncate text-base md:text-sm font-normal text-muted-foreground select-none",
+                inputDisabled && "opacity-50",
+              )}
+            >
+              <span className="sm:hidden">{mobilePlaceholder}</span>
+              <span className="hidden sm:inline">{desktopPlaceholder}</span>
+            </span>
+          )}
+        </div>
         {voiceStatus === "recording" && (
           <span
             role="status"
@@ -849,21 +873,13 @@ export default function ChatInput({
                 ? (micDisabledHint ?? micModelTooltip)
                 : null
             }
-            tone={
-              micDisabledHint || transcribeAvailability?.usingFallback
-                ? "warning"
-                : "neutral"
-            }
+            tone={micDisabledHint ? "warning" : "neutral"}
             placement="top"
             align="end"
           >
             {({ tooltipId, showTouchHint }) => {
               const micBlocked =
                 voiceStatus === "idle" && Boolean(micDisabledHint);
-              const micOnBackup =
-                voiceStatus === "idle" &&
-                !micBlocked &&
-                Boolean(transcribeAvailability?.usingFallback);
               const usesQuotaHint =
                 voiceStatus === "idle" &&
                 Boolean(micDisabledHint ?? micModelTooltip);
@@ -878,13 +894,14 @@ export default function ChatInput({
                   aria-describedby={usesQuotaHint ? tooltipId : undefined}
                   aria-pressed={voiceStatus === "recording"}
                   className={cn(
-                    "relative h-9 w-9 lg:h-8 lg:w-8 rounded-xl border transition-all shrink-0 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
+                    "mic-toggle-btn relative h-9 w-9 lg:h-8 lg:w-8 rounded-xl border transition-all shrink-0 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
                     micBlocked
                       ? "border-amber-500/30 bg-amber-500/10 text-muted-foreground/60 cursor-not-allowed dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-zinc-500"
                       : voiceStatus === "recording"
                         ? "border-emerald-600/60 bg-emerald-600/20 text-emerald-800 hover:bg-emerald-600/30 dark:border-emerald-400/60 dark:bg-emerald-500/25 dark:text-emerald-200 dark:hover:bg-emerald-500/35 ring-2 ring-emerald-500/30 animate-pulse cursor-pointer"
                         : "border-transparent text-muted-foreground hover:bg-emerald-500/20 hover:text-emerald-800 hover:border-emerald-500/40 dark:text-zinc-400 dark:hover:bg-emerald-500/25 dark:hover:text-emerald-200 dark:hover:border-emerald-400/50 cursor-pointer disabled:opacity-50 disabled:cursor-wait",
                   )}
+                  data-mic-idle={voiceStatus === "idle" ? "1" : "0"}
                   aria-label={
                     micBlocked
                       ? ui.micBlockedAria
@@ -916,17 +933,6 @@ export default function ChatInput({
                     />
                   ) : (
                     <Mic className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {(micBlocked || micOnBackup) && (
-                    <span
-                      className={cn(
-                        "absolute -top-0.5 -right-0.5 size-2 rounded-full",
-                        micBlocked
-                          ? "bg-amber-500"
-                          : "bg-emerald-700 dark:bg-emerald-500",
-                      )}
-                      aria-hidden="true"
-                    />
                   )}
                 </Button>
               );
@@ -985,12 +991,6 @@ export default function ChatInput({
                     className="h-4 w-4 stroke-[2.5]"
                     aria-hidden="true"
                   />
-                  {chatBlocked && (
-                    <span
-                      className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
-                      aria-hidden="true"
-                    />
-                  )}
                 </Button>
               );
             }}
@@ -998,14 +998,13 @@ export default function ChatInput({
         )}
       </form>
       <p className="mt-3 text-center text-xs text-muted-foreground tracking-tight">
-        {ui.developedBy}{" "}
         <a
-          href="https://github.com/harisankarsony"
+          href="https://github.com/harisankarsony/rag-chatbot"
           target="_blank"
           rel="noopener noreferrer"
           className="cursor-pointer underline underline-offset-2 hover:text-emerald-600 dark:hover:text-emerald-400 transition-none hover:transition-colors hover:duration-150"
         >
-          harisankarsony
+          GitHub
         </a>
       </p>
     </div>
