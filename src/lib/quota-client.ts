@@ -173,20 +173,14 @@ export function localizeErrorMessage(
 }
 
 /**
- * Formats a concise tooltip stating the active model or why fallback is active.
+ * Formats a concise tooltip stating the active model.
  */
 export function formatModelTooltip(
   availability: ClientFeatureAvailability | undefined,
   defaultModelLabel: string,
-  ui?: Pick<UiStrings, "usingModel" | "usingFallbackModel">,
+  ui?: Pick<UiStrings, "usingModel">,
 ): string {
   const provider = availability?.activeProviderLabel || defaultModelLabel;
-  if (availability?.usingFallback) {
-    const tpl =
-      ui?.usingFallbackModel ??
-      "Temporarily using {model} due to high traffic.";
-    return tpl.replace("{model}", provider);
-  }
   const tpl = ui?.usingModel ?? "Using {model}.";
   return tpl.replace("{model}", provider);
 }

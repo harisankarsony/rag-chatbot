@@ -18,7 +18,6 @@ interface MessageListProps {
   ttsStatus?: TtsPlaybackStatus;
   ttsDisabledHint?: string | null;
   ttsTooltip?: string | null;
-  ttsUsingFallback?: boolean;
   onToggleSpeak?: (messageId: string, content: string) => void;
   ui?: UiStrings;
 }
@@ -36,7 +35,6 @@ export default function MessageList({
   ttsStatus = "idle",
   ttsDisabledHint = null,
   ttsTooltip = null,
-  ttsUsingFallback = false,
   onToggleSpeak,
   ui = getUiStrings("en"),
 }: MessageListProps) {
@@ -242,7 +240,6 @@ export default function MessageList({
                   ttsStatus={msgTtsStatus}
                   ttsDisabledHint={ttsDisabledHint}
                   ttsTooltip={ttsTooltip}
-                  ttsUsingFallback={ttsUsingFallback}
                   onToggleSpeak={onToggleSpeak}
                   ui={ui}
                 />

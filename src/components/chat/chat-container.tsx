@@ -337,17 +337,10 @@ export default function ChatContainer() {
     if (typeof window === "undefined" || typeof document === "undefined") return;
     const root = document.documentElement;
     const ttsBlocked = !featureStatus.tts.available;
-    const ttsFallback = !ttsBlocked && Boolean(featureStatus.tts.usingFallback);
     if (ttsBlocked) {
       root.dataset.ttsBlocked = "1";
-      delete root.dataset.ttsFallback;
     } else {
       delete root.dataset.ttsBlocked;
-      if (ttsFallback) {
-        root.dataset.ttsFallback = "1";
-      } else {
-        delete root.dataset.ttsFallback;
-      }
     }
     if (!featureStatus.transcribe.available) {
       root.dataset.micBlocked = "1";
@@ -362,7 +355,6 @@ export default function ChatContainer() {
           ttsBlockedUntil: ttsBlocked
             ? now + Math.max(1, featureStatus.tts.retryAfterSeconds) * 1000
             : 0,
-          ttsUsingFallback: ttsFallback,
           micBlockedUntil: !featureStatus.transcribe.available
             ? now +
               Math.max(1, featureStatus.transcribe.retryAfterSeconds) * 1000
@@ -1056,9 +1048,6 @@ export default function ChatContainer() {
     featureStatus.tts,
     ui,
   );
-  const ttsUsingFallback = Boolean(
-    !ttsDisabledHint && featureStatus.tts.usingFallback,
-  );
   const ttsTooltip = !ttsDisabledHint
     ? formatModelTooltip(featureStatus.tts, "Gemini 3.8 Flash TTS", ui)
     : null;
@@ -1131,11 +1120,7 @@ export default function ChatContainer() {
           />
           <QuotaHint
             hint={ttsDisabledHint ?? ttsTooltip}
-            tone={
-              ttsDisabledHint || ttsUsingFallback
-                ? "warning"
-                : "neutral"
-            }
+            tone={ttsDisabledHint ? "warning" : "neutral"}
             placement="bottom"
             align="end"
           >
@@ -1164,10 +1149,6 @@ export default function ChatContainer() {
                 >
                   <Volume2 className="sound-icon-on size-4" aria-hidden="true" />
                   <VolumeX className="sound-icon-off size-4" aria-hidden="true" />
-                  <span
-                    className="sound-status-dot absolute -top-0.5 -right-0.5 size-2 rounded-full"
-                    aria-hidden="true"
-                  />
                 </button>
               );
             }}
@@ -1186,7 +1167,6 @@ export default function ChatContainer() {
         ttsStatus={ttsStatus}
         ttsDisabledHint={ttsDisabledHint}
         ttsTooltip={ttsTooltip}
-        ttsUsingFallback={ttsUsingFallback}
         onToggleSpeak={handleToggleSpeak}
         ui={ui}
       />

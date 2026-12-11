@@ -146,8 +146,7 @@ html[data-chat-ready="1"] .sound-toggle-btn {
   display: block;
 }
 
-.sound-icon-off,
-.sound-status-dot {
+.sound-icon-off {
   display: none;
 }
 
@@ -161,20 +160,6 @@ html[data-tts-blocked="1"] .sound-icon-off {
   display: block;
 }
 
-html[data-tts-blocked="1"] .sound-status-dot {
-  display: block;
-  background-color: #f59e0b;
-}
-
-html[data-tts-fallback="1"]:not([data-tts-blocked="1"]) .sound-status-dot {
-  display: block;
-  background-color: #047857;
-}
-
-html.dark[data-tts-fallback="1"]:not([data-tts-blocked="1"]) .sound-status-dot {
-  background-color: #10b981;
-}
-
 html[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] {
   border-color: rgb(245 158 11 / 0.3);
   background-color: rgb(245 158 11 / 0.1);
@@ -185,11 +170,6 @@ html[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] {
 html.dark[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] {
   border-color: rgb(251 191 36 / 0.3);
   color: #71717a;
-}
-
-html[data-mic-blocked="1"] .mic-toggle-btn[data-mic-idle="1"] .mic-status-dot {
-  display: block;
-  background-color: #f59e0b;
 }
 
 :root {

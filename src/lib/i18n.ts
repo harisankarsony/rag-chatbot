@@ -60,7 +60,6 @@ export interface UiStrings {
   sendBlockedAria: string;
   sendVoiceNow: string;
   sendMessage: string;
-  developedBy: string;
   voiceTranscriptionFailed: string;
   voiceNoSpeech: string;
   voiceConnectionRetry: string;
@@ -89,7 +88,6 @@ export interface UiStrings {
   resetCancel: string;
   resetConfirm: string;
   usingModel: string;
-  usingFallbackModel: string;
   quotaDisabledToday: string;
   quotaDisabledWait: string;
   chatInterruptedError: string;
@@ -186,7 +184,6 @@ export const EN_STRINGS: UiStrings = {
   sendBlockedAria: "Sending temporarily paused due to high traffic",
   sendVoiceNow: "Send voice message now",
   sendMessage: "Send message",
-  developedBy: "Developed by",
   voiceTranscriptionFailed: "Voice transcription failed. Please try again.",
   voiceNoSpeech: "No speech detected. Please speak clearly and try again.",
   voiceConnectionRetry:
@@ -219,8 +216,6 @@ export const EN_STRINGS: UiStrings = {
   resetCancel: "Cancel",
   resetConfirm: "Delete & Start Over",
   usingModel: "Using {model}.",
-  usingFallbackModel:
-    "Temporarily using {model} due to high traffic.",
   quotaDisabledToday:
     "This feature is temporarily disabled due to high traffic.",
   quotaDisabledWait:

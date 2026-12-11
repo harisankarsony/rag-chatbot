@@ -873,21 +873,13 @@ export default function ChatInput({
                 ? (micDisabledHint ?? micModelTooltip)
                 : null
             }
-            tone={
-              micDisabledHint || transcribeAvailability?.usingFallback
-                ? "warning"
-                : "neutral"
-            }
+            tone={micDisabledHint ? "warning" : "neutral"}
             placement="top"
             align="end"
           >
             {({ tooltipId, showTouchHint }) => {
               const micBlocked =
                 voiceStatus === "idle" && Boolean(micDisabledHint);
-              const micOnBackup =
-                voiceStatus === "idle" &&
-                !micBlocked &&
-                Boolean(transcribeAvailability?.usingFallback);
               const usesQuotaHint =
                 voiceStatus === "idle" &&
                 Boolean(micDisabledHint ?? micModelTooltip);
@@ -941,19 +933,6 @@ export default function ChatInput({
                     />
                   ) : (
                     <Mic className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {voiceStatus === "idle" && (
-                    <span
-                      className={cn(
-                        "mic-status-dot absolute -top-0.5 -right-0.5 size-2 rounded-full",
-                        micBlocked
-                          ? "bg-amber-500"
-                          : micOnBackup
-                            ? "bg-emerald-700 dark:bg-emerald-500"
-                            : "hidden",
-                      )}
-                      aria-hidden="true"
-                    />
                   )}
                 </Button>
               );
@@ -1012,12 +991,6 @@ export default function ChatInput({
                     className="h-4 w-4 stroke-[2.5]"
                     aria-hidden="true"
                   />
-                  {chatBlocked && (
-                    <span
-                      className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-500"
-                      aria-hidden="true"
-                    />
-                  )}
                 </Button>
               );
             }}
@@ -1025,14 +998,13 @@ export default function ChatInput({
         )}
       </form>
       <p className="mt-3 text-center text-xs text-muted-foreground tracking-tight">
-        {ui.developedBy}{" "}
         <a
-          href="https://github.com/harisankarsony"
+          href="https://github.com/harisankarsony/rag-chatbot"
           target="_blank"
           rel="noopener noreferrer"
           className="cursor-pointer underline underline-offset-2 hover:text-emerald-600 dark:hover:text-emerald-400 transition-none hover:transition-colors hover:duration-150"
         >
-          harisankarsony
+          GitHub
         </a>
       </p>
     </div>

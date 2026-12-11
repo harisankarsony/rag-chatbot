@@ -2,6 +2,8 @@
 
 ## Overview
 
+**Live Demo:** [netrabot.vercel.app](https://netrabot.vercel.app)
+
 A serverless, multilingual, voice-enabled RAG (Retrieval-Augmented Generation) chatbot for **Sreedhareeyam Ayurvedic Eye Hospital & Research Centre** (`sreedhareeyam.com`). It crawls website documentation into a vector knowledge base and answers user questions grounded in retrieved excerpts — featuring streaming Markdown replies, clickable source citations, 12-language auto-detection and UI localization, hands-free voice input (STT), progressive PCM speech playback (TTS), model failover, and Redis-backed quota management.
 
 *Note: This is an independent learning project and is not officially associated with Sreedhareeyam.*

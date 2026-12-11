@@ -34,7 +34,6 @@ interface MessageBubbleProps {
   ttsStatus?: TtsPlaybackStatus;
   ttsDisabledHint?: string | null;
   ttsTooltip?: string | null;
-  ttsUsingFallback?: boolean;
   onToggleSpeak?: (messageId: string, content: string) => void;
   ui?: UiStrings;
 }
@@ -100,7 +99,6 @@ export default function MessageBubble({
   ttsStatus = "idle",
   ttsDisabledHint = null,
   ttsTooltip = null,
-  ttsUsingFallback = false,
   onToggleSpeak,
   ui = getUiStrings("en"),
 }: MessageBubbleProps) {
@@ -439,13 +437,10 @@ export default function MessageBubble({
                     : !isBusy
                       ? ttsTooltip
                       : null;
-                  const showBackup = Boolean(
-                    !showPaused && !isBusy && ttsUsingFallback && ttsTooltip,
-                  );
                   return (
                     <QuotaHint
                       hint={activeHint}
-                      tone={showPaused || showBackup ? "warning" : "neutral"}
+                      tone={showPaused ? "warning" : "neutral"}
                       placement="top"
                       align="end"
                     >
@@ -502,17 +497,6 @@ export default function MessageBubble({
                           ) : (
                             <Volume2
                               className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                          )}
-                          {(showPaused || showBackup) && (
-                            <span
-                              className={cn(
-                                "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
-                                showPaused
-                                  ? "bg-amber-500"
-                                  : "bg-emerald-700 dark:bg-emerald-500",
-                              )}
                               aria-hidden="true"
                             />
                           )}
