@@ -13,39 +13,14 @@ A serverless, multilingual, voice-enabled RAG (Retrieval-Augmented Generation) c
 ## System Architecture
 
 ```mermaid
-flowchart TD
-    subgraph Ingestion["📥 Data Ingestion Pipeline (Offline / Local Script)"]
-        A["🌐 Target Website (sreedhareeyam.com)"] -->|Firecrawl API| B["📄 Raw Markdown Pages"]
-        B -->|Cleanup & Boilerplate Removal| B2["🧹 Cleaned Markdown"]
-        B2 -->|LangChain TextSplitters| C["✂️ Deduplicated Chunks"]
-        C -->|Gemini gemini-embedding-001| D["🔢 768-dim Embeddings"]
-        D -->|Upstash Vector REST API| E["💾 Vector Store"]
-    end
-
-    subgraph Runtime["⚡ Runtime Pipeline (Next.js App Router / Vercel Serverless)"]
-        F["👤 User (Text or Mic)"] -->|Chat UI useChat| G["/api/chat"]
-        F -->|Audio Clip| T["/api/transcribe"]
-        F -->|Audio Playback| S["/api/tts"]
-        F -->|Live Status| L["/api/limits"]
-
-        G & T & S & L <-->|RPM / RPD / Cooldowns| R["⚡ Upstash Redis"]
-
-        G <-->|Language Detection & Query Translation| GT["🤖 Gemini Flash-Lite"]
-        G -->|Gemini gemini-embedding-001| H["🔢 Query Embedding"]
-        H -->|Similarity Search + Mirror Dedup| E
-        E -->|Top-8 Chunks + Sources| I["📋 Context Assembly"]
-        I -->|System Prompt + History| J["🤖 Gemini 3.5 Flash-Lite / Failover"]
-        J -->|Vercel AI SDK UIMessageStream| K["💬 Streamed Reply + Sources"]
-        K --> F
-
-        T -->|Gemini 3.5 Transcribe| F
-        S -->|Gemini 3.8 Flash TTS → Flash-Lite TTS| F
-    end
+flowchart LR
+    W["🌐 Sreedhareeyam Website"] -->|"Crawl & Index (Offline)"| V["💾 Knowledge Base (Upstash Vector)"]
+    U["👤 User (Text or Voice)"] <-->|"Ask & Listen"| A["🌿 Netra App (Next.js)"]
+    A <-->|"Search Info"| V
+    A <-->|"Chat, STT & TTS"| G["🤖 Gemini AI"]
 ```
 
 ---
-
-## Two Distinct Pipelines
 
 ### Pipeline 1 — Data Ingestion (Offline)
 
@@ -100,7 +75,7 @@ sequenceDiagram
     participant UI as Chat UI (React)
     participant API as Next.js API Routes
     participant RD as Upstash Redis
-    participant GE as Gemini Embeddings / Flash-Lite
+    participant GE as Gemini Embeddings / 3.5 Flash Transcribe / 3.8 Flash TTS
     participant UV as Upstash Vector
     participant GM as Gemini 3.5 Flash-Lite
 
@@ -129,6 +104,15 @@ sequenceDiagram
         API-->>UI: Streaming 24 kHz PCM (cached locally as WAV)
     end
 ```
+
+| Step                    | Tool                                                               | Details                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| **Voice Input**         | Web Audio VAD + `gemini-3.5-transcribe`                            | Records via `MediaRecorder`, auto-sends on silence, and normalizes romanized Indic transcripts via `/api/transcribe` |
+| **Quota Guard**         | Upstash Redis + `rate-limit.ts`                                    | Enforces rolling RPM, Pacific-midnight RPD, and upstream cooldowns across `/api/chat`, `/api/transcribe`, `/api/tts`, and `/api/limits` |
+| **Detect & Translate**  | Local heuristics + `gemini-flash-lite-latest`                      | Detects 12 languages (including Manglish/Hinglish/Tanglish) and translates non-English queries for English search    |
+| **Retrieve**            | `gemini-embedding-001` + Upstash Vector                            | Queries top-20 matches (`>= 0.78`), merges comparison/shop lookups, and mirror-deduplicates up to 8 canonical chunks |
+| **Generate & Failover** | `@ai-sdk/google` (`gemini-3.5-flash-lite` → `gemini-flash-lite-latest`) | Streams cited Markdown via `UIMessageStream` with 10s first-token failover and mid-stream continuation recovery |
+| **Voice Output**        | `gemini-3.8-flash-tts` → `gemini-3.8-flash-lite-tts`               | Strips Markdown via `/api/tts` and streams 24 kHz PCM chunks (cached locally as WAV) into the Web Audio player      |
 
 ---
 
@@ -320,50 +304,3 @@ FIRECRAWL_API_KEY=your_firecrawl_api_key_here
 | **Web Audio**     | MediaRecorder API + Web Audio API                        | VAD end-of-speech recording & progressive PCM playback |
 | **Ingestion**     | Firecrawl + LangChain `RecursiveCharacterTextSplitter`   | Local site crawling, cleaning, & Markdown chunking     |
 | **Hosting**       | Vercel                                                   | Serverless deployment (`maxDuration = 60`)               |
-
----
-
-## Request Flow (Simplified)
-
-```
-User asks via Text or Voice (/api/transcribe)
-        │
-        ▼
-   ┌───────────────────────────┐
-   │  useChat() POST /api/chat │  ← Syncs X-Detected-Language & quota headers
-   └────────────┬──────────────┘
-                │
-                ▼
-   ┌───────────────────────────┐
-   │  Upstash Redis Quota      │  ← Project-wide RPM / RPD / cooldown guard
-   └────────────┬──────────────┘
-                │
-                ▼
-   ┌───────────────────────────┐
-   │  Lang Detect + Translate  │  ← English query + native-script awareness
-   │  & Embed (768-dim vec)    │  ← Gemini gemini-embedding-001
-   └────────────┬──────────────┘
-                │
-                ▼
-   ┌───────────────────────────┐
-   │  Upstash Vector Search    │  ← Top-20 filtered (score ≥ 0.78) → Top-8 mirror-deduped
-   └────────────┬──────────────┘
-                │
-                ▼
-   ┌─────────────────────────────────────────────┐
-   │  Prompt = Multilingual Policy               │
-   │         + Domain Boundaries & Grounding     │
-   │         + XML <retrieved_context> Excerpts  │
-   │         + Clean Conversation Window         │
-   └────────────┬────────────────────────────────┘
-                │
-                ▼
-   ┌───────────────────────────┐
-   │  Gemini 3.5 Flash-Lite    │  ← 10s first-token failover to gemini-flash-lite-latest
-   └────────────┬──────────────┘
-                │
-                ▼
-   ┌───────────────────────────┐
-   │  Stream Tokens + Sources  │  ← UI renders Markdown + citations (+ optional PCM TTS)
-   └───────────────────────────┘
-```
